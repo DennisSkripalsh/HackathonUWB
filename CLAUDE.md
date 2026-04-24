@@ -6,48 +6,68 @@ A React Native iOS app that detects AI-generated voices during VoIP calls in rea
 
 This is a hackathon demo app — no App Store submission, no auth, full functionality. Signed via paid Xcode developer account. Target device: iPhone 14 Pro.
 
+## Demo Setup
+
+The demo uses two components:
+- **Phone** (iPhone 14 Pro) — runs the React Native app, receives calls, detects AI
+- **Bot Caller** (laptop) — a Node.js script that calls the phone via WebRTC and streams pre-generated AI audio
+
+Both connect to a hardcoded Supabase Realtime channel (`call:demo`). No room codes, no accounts, no phone numbers.
+
+### Demo Flow
+
+1. Phone app is open, subscribed to `call:demo` channel
+2. Run the bot script on laptop: `node bot-caller.js`
+3. Bot sends SDP offer through Supabase → phone receives incoming call via CallKit
+4. User answers → WebRTC connects → bot streams AI audio file
+5. Detection algorithms analyze the audio in real-time
+6. Score crosses threshold → local notification: "Caller may be AI"
+
+### Bot Caller (Node.js)
+
+```
+bot/
+  bot-caller.js              — Main script: connects to Supabase, creates WebRTC peer, streams audio
+  package.json               — Dependencies: wrtc, @supabase/supabase-js
+  audio/
+    ai-voice-sample-1.wav    — Pre-generated AI audio (ElevenLabs, OpenAI TTS, etc.)
+    ai-voice-sample-2.wav
+    human-voice-sample-1.wav — Real human audio (control test)
+```
+
+The bot:
+1. Loads a WAV audio file
+2. Creates a WebRTC peer connection (using `wrtc` npm package)
+3. Adds the audio as a media track
+4. Connects to Supabase Realtime channel `call:demo`
+5. Sends SDP offer + ICE candidates
+6. Receives SDP answer from the phone
+7. WebRTC connects peer-to-peer, audio streams to the phone
+
 ## Architecture
 
 ### High-Level Flow
 
 ```
-Caller Device
-    |
-    v
-Supabase Realtime (signaling: SDP offers/answers, ICE candidates)
-    |
-    v
-Receiver App detects incoming call
-    |
-    v
-CallKit (native call UI - answer/decline/hold)
-    |
-    v
-WebRTC Peer Connection established
-    |
-    v
-WebRTC Remote Audio Stream (caller audio only)
-    |
-    v
-Audio Buffer Extraction (chunked, real-time)
-    |
-    v
-+--------------------------------------------+
-|  On-Device Detection Engine (Swift)        |
-|                                            |
-|  1. Spectral Artifact Analysis             |
-|  2. Prosodic & Temporal Metrics            |
-|  3. Frequency-Domain Watermarking          |
-|                                            |
-|  Each algorithm outputs a sub-score        |
-+--------------------------------------------+
-    |
-    v
-Cumulative Score Counter
-    |
-    v (threshold exceeded)
-Local Push Notification: "Caller may be AI"
-(one alert per call max)
+Bot (Laptop)                   Supabase Realtime              Phone (iPhone 14 Pro)
+    |                                |                              |
+    |  Node.js script starts         |                              |
+    |  Loads AI audio file           |                              |
+    |  Creates WebRTC peer           |                              |
+    |                                |                              |
+    |-- SDP offer + ICE ------------>|                              |
+    |                                |----> incoming call --------->|
+    |                                |                     CallKit rings
+    |                                |                     User answers
+    |                                |<---- SDP answer + ICE ------|
+    |<-- SDP answer + ICE -----------|                              |
+    |                                                               |
+    |<=============== WebRTC peer-to-peer ========================>|
+    |                                                               |
+    |  Streams AI audio file          Receives remote audio track   |
+    |                                 Chunks -> 3 algorithms -> score
+    |                                 Score crosses threshold       |
+    |                                 Local notification: "AI detected"
 ```
 
 ### Tech Stack
@@ -80,11 +100,12 @@ Analyzes speech rhythm and timing patterns:
 - Pause patterns — AI may have mechanical pause timing
 - Syllable timing regularity — human speech has natural variation
 
-#### 3. Frequency-Domain Watermarking Detection
-Checks for hidden watermarks that AI voice generators embed:
-- Scans for known watermarking patterns in the frequency domain
-- Detects periodic spectral insertions or phase-based watermarks
-- Targets common TTS/voice cloning tool signatures
+#### 3. Silence & Breath Analysis
+Detects absence of natural human vocal artifacts:
+- Breathing pattern detection — humans breathe between phrases, AI often doesn't
+- Silence quality — AI-generated silence is unnaturally clean (no room noise, lip sounds, mouth clicks)
+- Noise floor consistency — human calls have varying ambient noise, AI has flat/absent noise floor
+- Inter-word gap analysis — checks for natural micro-sounds vs digital silence
 
 ### Scoring System
 
@@ -103,7 +124,7 @@ ios/
   AudioAnalyzer.swift        — Extracts audio buffers from WebRTC remote track
   SpectralAnalysis.swift     — Algorithm 1: FFT-based spectral artifact detection
   ProsodicAnalysis.swift     — Algorithm 2: pitch/timing/rhythm analysis
-  WatermarkDetection.swift   — Algorithm 3: frequency-domain watermark scanning
+  SilenceBreathAnalysis.swift — Algorithm 3: breathing/silence/noise floor analysis
   ScoreEngine.swift          — Cumulative scoring + threshold logic
   NativeBridge.swift         — RN bridge exposing events/methods to JS
 
@@ -124,23 +145,13 @@ src/
 
 WebRTC requires a signaling mechanism to establish peer connections. Supabase Realtime handles this:
 
-- Each call is a "room" (a row/channel in Supabase)
-- **Caller** creates a room, writes SDP offer and ICE candidates to Supabase
-- **Receiver** subscribes to Supabase Realtime, gets notified of incoming call
-- **Receiver** writes SDP answer and ICE candidates back
+- Both the bot and the phone subscribe to a **hardcoded channel**: `call:demo`
+- **Bot** writes SDP offer and ICE candidates to the channel
+- **Phone** receives the offer, triggers CallKit incoming call UI
+- **Phone** writes SDP answer and ICE candidates back
 - Once both sides have exchanged signaling data, WebRTC connects peer-to-peer
 - Supabase is only used for signaling — actual audio flows directly between devices via WebRTC
-
-```
-Caller                    Supabase Realtime              Receiver
-  |-- SDP offer + ICE -------->|                            |
-  |                             |----> new call event ----->|
-  |                             |                           |
-  |                             |<---- SDP answer + ICE ----|
-  |<-- SDP answer + ICE -------|                            |
-  |                                                         |
-  |<============ WebRTC peer-to-peer audio ===============>|
-```
+- No rooms, no accounts, no discovery — single hardcoded channel for the demo
 
 ### WebRTC + CallKit Integration
 
