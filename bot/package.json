@@ -1,0 +1,14 @@
+{
+  "name": "ai-voice-bot-caller",
+  "version": "1.0.0",
+  "description": "Bot caller that streams AI audio via WebRTC for demo",
+  "main": "bot-caller.js",
+  "scripts": {
+    "call": "node bot-caller.js",
+    "test-signaling": "node test-signaling.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
+    "node-datachannel": "^0.32.2"
+  }
+}
