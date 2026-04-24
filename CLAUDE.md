@@ -11,10 +11,19 @@ This is a hackathon demo app — no App Store submission, no auth, full function
 ### High-Level Flow
 
 ```
-Incoming VoIP Call (WebRTC)
+Caller Device
+    |
+    v
+Supabase Realtime (signaling: SDP offers/answers, ICE candidates)
+    |
+    v
+Receiver App detects incoming call
     |
     v
 CallKit (native call UI - answer/decline/hold)
+    |
+    v
+WebRTC Peer Connection established
     |
     v
 WebRTC Remote Audio Stream (caller audio only)
@@ -50,8 +59,8 @@ Local Push Notification: "Caller may be AI"
   - WebRTC audio stream tapping
 - **WebRTC** (`react-native-webrtc` or similar) for VoIP call handling
 - **CallKit** for native iOS call UI (incoming call screen, in-call controls)
-- **No backend required for core functionality** — all detection runs on-device
-- **Supabase** — only if a database is needed later (e.g., call history persistence)
+- **Supabase Realtime** — used as the signaling server for WebRTC (exchanging SDP offers/answers and ICE candidates between peers). Also available for call history persistence if needed
+- **No additional backend** — detection runs on-device, Supabase handles signaling
 
 ### Detection Algorithms
 
@@ -105,8 +114,32 @@ src/
     SettingsScreen.tsx       — Threshold config
   services/
     callService.ts           — JS-side call management
+    signalingService.ts      — Supabase Realtime signaling (SDP/ICE exchange)
     notificationService.ts   — Local notification triggers
+    supabaseClient.ts        — Supabase client init (anon key, no auth)
   App.tsx                    — Navigation setup
+```
+
+### Signaling via Supabase Realtime
+
+WebRTC requires a signaling mechanism to establish peer connections. Supabase Realtime handles this:
+
+- Each call is a "room" (a row/channel in Supabase)
+- **Caller** creates a room, writes SDP offer and ICE candidates to Supabase
+- **Receiver** subscribes to Supabase Realtime, gets notified of incoming call
+- **Receiver** writes SDP answer and ICE candidates back
+- Once both sides have exchanged signaling data, WebRTC connects peer-to-peer
+- Supabase is only used for signaling — actual audio flows directly between devices via WebRTC
+
+```
+Caller                    Supabase Realtime              Receiver
+  |-- SDP offer + ICE -------->|                            |
+  |                             |----> new call event ----->|
+  |                             |                           |
+  |                             |<---- SDP answer + ICE ----|
+  |<-- SDP answer + ICE -------|                            |
+  |                                                         |
+  |<============ WebRTC peer-to-peer audio ===============>|
 ```
 
 ### WebRTC + CallKit Integration
@@ -129,5 +162,5 @@ src/
 - **Swift for all native modules** — no Objective-C unless required by a dependency
 - **UI is not the priority** — another teammate handles design. Keep screens functional but minimal
 - **No auth, no user accounts** — this is a demo
-- **No Supabase unless explicitly needed** — default to on-device/local storage
+- **Supabase** is used for signaling only — keep it minimal, no complex schemas
 - **Target device**: iPhone 14 Pro, iOS 16+
