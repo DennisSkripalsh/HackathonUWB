@@ -1,9 +1,8 @@
 /**
- * HomeScreen — protection status + real-call dialer + scripted demo controls.
+ * HomeScreen — protection status + real-call dialer.
  *
- * Real call section runs through teammates' callService (Supabase signaling
- * + native CallKit/WebRTC). Demo section drives our local zustand store
- * for offline rehearsal and as a demo-day backup.
+ * Demo controls now live in the Settings tab so the Home surface stays
+ * focused and easy to demo without scrolling.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -18,19 +17,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassButton, GlassCard } from '../../components/glass';
-import { callActions, useArchive, useCall, useSession } from '../../state';
+import { callActions, useArchive, useSession } from '../../state';
 import { palette, radii, spacing, typography } from '../../theme';
 
 export function HomeScreen() {
   const handle = useSession(s => s.handle);
-  const signOut = useSession(s => s.signOut);
   const flaggedCount = useArchive(s => s.flaggedCalls.length);
-
-  const ring = useCall(s => s.ring);
-  const triggerSoft = useCall(s => s.triggerSoft);
-  const triggerHard = useCall(s => s.triggerHard);
-  const startDemoFlow = useCall(s => s.startDemoFlow);
-  const reset = useCall(s => s.reset);
 
   // Real call form
   const defaultRemote =
@@ -125,8 +117,7 @@ export function HomeScreen() {
             </View>
           </GlassCard>
 
-          {/* ─── Real call section ─── */}
-          <Text style={styles.sectionLabel}>Place a real call</Text>
+          <Text style={styles.sectionLabel}>Place a call</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
             <Text style={styles.devCaption}>
               Calls a peer through Supabase signaling + native CallKit/WebRTC.
@@ -170,68 +161,9 @@ export function HomeScreen() {
             ) : null}
           </GlassCard>
 
-          {/* ─── Demo controls ─── */}
-          <Text style={styles.sectionLabel}>Demo controls</Text>
-          <GlassCard intensity="soft" padding="lg" radius="lg">
-            <Text style={styles.devCaption}>
-              Use these to rehearse the demo without a real call.
-              Backend syncing pauses while a scripted demo is running.
-            </Text>
-            <View style={styles.devActions}>
-              <GlassButton
-                label="▶  Run full scripted demo"
-                variant="primary"
-                size="lg"
-                onPress={startDemoFlow}
-              />
-              <Text style={styles.devHint}>
-                Triggers ringing → answer → score climbs through soft warning
-                (~6s) and hard warning (~12s) automatically.
-              </Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.devActions}>
-              <GlassButton
-                label="Simulate incoming call"
-                variant="glass"
-                size="md"
-                onPress={() =>
-                  ring({
-                    handle: 'unknown',
-                    displayName: 'Unknown caller',
-                    number: '+1 (415) 555-0114',
-                  })
-                }
-              />
-              <GlassButton
-                label="Trigger soft warning"
-                variant="glass"
-                size="md"
-                onPress={triggerSoft}
-              />
-              <GlassButton
-                label="Trigger hard warning"
-                variant="danger"
-                size="md"
-                onPress={triggerHard}
-              />
-              <GlassButton
-                label="Reset call state"
-                variant="secondary"
-                size="md"
-                onPress={reset}
-              />
-            </View>
-          </GlassCard>
-
-          <View style={styles.signOutWrap}>
-            <GlassButton
-              label="Sign out"
-              variant="secondary"
-              size="md"
-              onPress={signOut}
-            />
-          </View>
+          <Text style={styles.demoHint}>
+            Demo controls live in the Settings tab.
+          </Text>
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -264,7 +196,7 @@ const styles = StyleSheet.create({
   scroll: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.xl,
-    paddingBottom: 220,
+    paddingBottom: 160,
     gap: spacing.lg,
   },
   greetingRow: {
@@ -341,19 +273,6 @@ const styles = StyleSheet.create({
     color: palette.text[2],
     marginBottom: spacing.lg,
   },
-  devHint: {
-    ...typography.micro,
-    color: palette.text[3],
-    marginTop: spacing.xs,
-  },
-  devActions: {
-    gap: spacing.sm,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: palette.hairline,
-    marginVertical: spacing.lg,
-  },
   fieldLabel: {
     ...typography.micro,
     color: palette.text[2],
@@ -383,7 +302,10 @@ const styles = StyleSheet.create({
     ...typography.caption,
     color: palette.warn.hard,
   },
-  signOutWrap: {
+  demoHint: {
+    ...typography.micro,
+    color: palette.text[3],
+    textAlign: 'center',
     marginTop: spacing.lg,
   },
 });
