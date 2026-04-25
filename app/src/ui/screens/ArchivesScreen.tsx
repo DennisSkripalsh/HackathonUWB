@@ -1,6 +1,5 @@
 /**
  * ArchivesScreen — list of past flagged calls (light theme).
- * Backed by the archive store.
  */
 import React from 'react';
 import {
@@ -15,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlassCard } from '../../components/glass';
+import { Avatar } from '../../components/Avatar';
 import { palette, radii, spacing, typography } from '../../theme';
 import { useArchive, type FlaggedCall } from '../../state';
 import type { RootStackParamList } from '../../navigation/types';
@@ -83,13 +83,15 @@ function ArchiveRow({ item }: { item: FlaggedCall }) {
   return (
     <GlassCard intensity="soft" padding="lg" radius="lg">
       <View style={styles.row}>
-        <View style={[styles.avatar, { borderColor: tierColor }]}>
-          <Text style={styles.avatarGlyph}>?</Text>
-        </View>
+        <Avatar
+          name={item.caller.displayName}
+          size={44}
+          borderColor={tierColor}
+        />
         <View style={styles.rowBody}>
           <Text style={styles.caller}>{item.caller.displayName}</Text>
           <Text style={styles.meta}>
-            {item.caller.number} · {formatDuration(item.durationSec)}
+            {item.caller.number} \u00B7 {formatDuration(item.durationSec)}
           </Text>
           <Text style={styles.date}>{item.date}</Text>
         </View>
@@ -149,20 +151,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: palette.surface[2],
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-  },
-  avatarGlyph: {
-    ...typography.bodyStrong,
-    color: palette.text[1],
-    fontSize: 18,
   },
   rowBody: { flex: 1 },
   caller: {

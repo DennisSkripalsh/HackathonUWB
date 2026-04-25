@@ -1,10 +1,10 @@
 /**
  * InCallScreen — the demo's hero surface.
  *
- * Layout (top → bottom):
- *   - Caller header (avatar, name, number, elapsed + score)
- *   - BIG GLASS CIRCLE in the center, soundwave animating inside.
- *     Color shifts blue → amber → red driven by warningTier.
+ * Layout (top -> bottom):
+ *   - Caller header (name, number, elapsed + score)
+ *   - BIG GLASS CIRCLE with soundwave inside.
+ *     Color shifts blue -> amber -> red driven by warningTier.
  *   - Action grid (mute, keypad, speaker, etc.)
  *   - End call (red).
  *
@@ -22,6 +22,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassCircle } from '../../components/glass';
 import { Soundwave } from '../../components';
+import { Icon, type IconName } from '../../components/Icon';
 import { HardWarning, SoftWarning } from '../../components/warnings';
 import { callActions, useCall } from '../../state';
 import {
@@ -39,10 +40,6 @@ export function InCallScreen() {
   const warningTier = useCall(s => s.warningTier);
   const callStartedAt = useCall(s => s.callStartedAt);
   const score = useCall(s => s.score);
-  const textAiProb = useCall(s => s.textAiProb);
-  const textFraudProb = useCall(s => s.textFraudProb);
-  const textRuleHits = useCall(s => s.textRuleHits);
-  const textRiskPoints = useCall(s => s.textRiskPoints);
   const end = () => {
     void callActions.end();
   };
@@ -91,7 +88,7 @@ export function InCallScreen() {
 
         {/* Caller header */}
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>On a call · screened by Hestia</Text>
+          <Text style={styles.eyebrow}>On a call \u00B7 screened by Hestia</Text>
           <Text style={styles.callerName}>
             {caller?.displayName ?? 'Unknown caller'}
           </Text>
@@ -99,29 +96,11 @@ export function InCallScreen() {
           <View style={styles.metaRow}>
             <View style={[styles.dot, { backgroundColor: tierGlow }]} />
             <Text style={styles.elapsed}>{elapsed}</Text>
-            <Text style={styles.scoreLabel}>· score {score}</Text>
-          </View>
-          <View style={styles.textRiskWrap}>
-            <Text style={styles.textRiskLine}>
-              AI text risk {Math.round(textAiProb * 100)}% · fraud risk{' '}
-              {Math.round(textFraudProb * 100)}% · points {textRiskPoints}
-            </Text>
-            <Text style={styles.textRiskHint}>
-              Text indicators suggest a possible scam pattern.
-            </Text>
-            <View style={styles.ruleChipRow}>
-              {(textRuleHits.length > 0 ? textRuleHits : ['no_rule_hits']).map(
-                chip => (
-                  <View key={chip} style={styles.ruleChip}>
-                    <Text style={styles.ruleChipText}>{chip}</Text>
-                  </View>
-                ),
-              )}
-            </View>
+            <Text style={styles.scoreLabel}>\u00B7 score {score}</Text>
           </View>
         </View>
 
-        {/* The hero — big breathing glass circle with the soundwave inside */}
+        {/* The hero -- big breathing glass circle with the soundwave inside */}
         <View style={styles.demoWrap}>
           <GlassCircle size={CIRCLE_SIZE} glowColor={tierGlow}>
             <View style={styles.circleInner}>
@@ -142,12 +121,12 @@ export function InCallScreen() {
 
         {/* Action grid */}
         <View style={styles.grid}>
-          <ActionTile glyph="🔇" label="Mute" />
-          <ActionTile glyph="⌨" label="Keypad" />
-          <ActionTile glyph="🔊" label="Speaker" />
-          <ActionTile glyph="＋" label="Add" disabled />
-          <ActionTile glyph="📹" label="FaceTime" disabled />
-          <ActionTile glyph="👤" label="Contacts" disabled />
+          <ActionTile icon="mic-off" label="Mute" />
+          <ActionTile icon="keypad" label="Keypad" />
+          <ActionTile icon="speaker" label="Speaker" />
+          <ActionTile icon="plus" label="Add" disabled />
+          <ActionTile icon="video" label="FaceTime" disabled />
+          <ActionTile icon="person" label="Contacts" disabled />
         </View>
 
         {/* End call */}
@@ -159,7 +138,7 @@ export function InCallScreen() {
             elevation.lg,
           ]}
         >
-          <Text style={styles.endGlyph}>✕</Text>
+          <Icon name="phone-end" size={28} color="#FFFFFF" />
         </Pressable>
       </SafeAreaView>
 
@@ -173,12 +152,12 @@ export function InCallScreen() {
 }
 
 function ActionTile({
-  glyph,
+  icon,
   label,
   disabled,
   onPress,
 }: {
-  glyph: string;
+  icon: IconName;
   label: string;
   disabled?: boolean;
   onPress?: () => void;
@@ -193,7 +172,7 @@ function ActionTile({
       ]}
     >
       <View style={tileStyles.circle}>
-        <Text style={tileStyles.glyph}>{glyph}</Text>
+        <Icon name={icon} size={24} color={palette.text[0]} />
       </View>
       <Text style={tileStyles.label}>{label}</Text>
     </Pressable>
@@ -245,39 +224,6 @@ const styles = StyleSheet.create({
     marginLeft: spacing.xs,
     fontVariant: ['tabular-nums'],
   },
-  textRiskWrap: {
-    marginTop: spacing.sm,
-    alignItems: 'center',
-    gap: spacing.xxs,
-  },
-  textRiskLine: {
-    ...typography.caption,
-    color: palette.text[1],
-    fontVariant: ['tabular-nums'],
-  },
-  textRiskHint: {
-    ...typography.micro,
-    color: palette.text[2],
-    textAlign: 'center',
-  },
-  ruleChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  ruleChip: {
-    borderWidth: 1,
-    borderColor: palette.hairline,
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    backgroundColor: palette.surface[1],
-  },
-  ruleChipText: {
-    ...typography.micro,
-    color: palette.text[1],
-  },
   demoWrap: {
     flex: 1,
     alignItems: 'center',
@@ -327,11 +273,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.xl,
   },
-  endGlyph: {
-    fontSize: 32,
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
 });
 
 const tileStyles = StyleSheet.create({
@@ -343,16 +284,12 @@ const tileStyles = StyleSheet.create({
   circle: {
     width: 56,
     height: 56,
-    borderRadius: radii.xl,
+    borderRadius: 28,
     backgroundColor: palette.surface[1],
     borderWidth: 1,
     borderColor: palette.hairline,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  glyph: {
-    fontSize: 22,
-    color: palette.text[0],
   },
   label: {
     ...typography.caption,

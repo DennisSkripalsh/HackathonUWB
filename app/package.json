@@ -23,6 +23,7 @@
     "react-native-safe-area-context": "^5.5.2",
     "react-native-screens": "^4.24.0",
     "react-native-url-polyfill": "^2.0.0",
+    "text-encoding": "^0.7.0",
     "zustand": "^5.0.12"
   },
   "devDependencies": {

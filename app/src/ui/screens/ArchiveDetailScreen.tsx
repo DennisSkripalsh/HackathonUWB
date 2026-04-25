@@ -13,6 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { GlassCard } from '../../components/glass';
+import { Avatar } from '../../components/Avatar';
+import { Icon } from '../../components/Icon';
 import { useArchive } from '../../state';
 import {
   palette,
@@ -60,7 +62,7 @@ export function ArchiveDetailScreen() {
             hitSlop={16}
             style={styles.backBtn}
           >
-            <Text style={styles.backGlyph}>‹</Text>
+            <Icon name="chevron-left" size={28} color={palette.text[0]} />
           </Pressable>
           <Text style={styles.headerTitle}>Flagged call</Text>
           <View style={{ width: 32 }} />
@@ -72,14 +74,16 @@ export function ArchiveDetailScreen() {
         >
           <GlassCard intensity="medium" padding="xl" radius="lg">
             <View style={styles.heroRow}>
-              <View style={[styles.avatar, { borderColor: tierColor }]}>
-                <Text style={styles.avatarGlyph}>?</Text>
-              </View>
+              <Avatar
+                name={call.caller.displayName}
+                size={64}
+                borderColor={tierColor}
+              />
               <View style={styles.heroText}>
                 <Text style={styles.callerName}>{call.caller.displayName}</Text>
                 <Text style={styles.callerNumber}>{call.caller.number}</Text>
                 <Text style={styles.meta}>
-                  {call.date} · {mm}:{ss}
+                  {call.date} \u00B7 {mm}:{ss}
                 </Text>
               </View>
             </View>
@@ -120,29 +124,28 @@ export function ArchiveDetailScreen() {
 
           <Text style={styles.sectionLabel}>Text risk evidence</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
-            <Text style={styles.riskSummary}>
-              AI text risk {aiRiskPct}% · fraud risk {fraudRiskPct}% · text points{' '}
-              {call.finalTextPoints ?? 0}
-            </Text>
-            <Text style={styles.cautiousCopy}>
-              These indicators suggest a possible scam pattern and should be
-              reviewed with caution.
-            </Text>
-            <View style={styles.chipWrap}>
-              {(mergedRuleHits.length > 0 ? mergedRuleHits : ['no_rule_hits']).map(
-                chip => (
+            <View style={styles.riskRow}>
+              <RiskStat label="AI Risk" value={`${aiRiskPct}%`} color={aiRiskPct > 50 ? tierColor : palette.text[1]} />
+              <View style={styles.riskDivider} />
+              <RiskStat label="Fraud Risk" value={`${fraudRiskPct}%`} color={fraudRiskPct > 50 ? tierColor : palette.text[1]} />
+              <View style={styles.riskDivider} />
+              <RiskStat label="Points" value={String(call.finalTextPoints ?? 0)} color={palette.text[0]} />
+            </View>
+            {mergedRuleHits.length > 0 && (
+              <View style={styles.chipWrap}>
+                {mergedRuleHits.map(chip => (
                   <View key={chip} style={styles.ruleChip}>
                     <Text style={styles.ruleChipText}>{chip}</Text>
                   </View>
-                ),
-              )}
-            </View>
+                ))}
+              </View>
+            )}
             {(call.textRiskEvents ?? []).slice(0, 6).map((event, i) => (
               <View key={`${event.timestampMs}-${i}`} style={styles.flagRow}>
-                <Text style={styles.flagDot}>●</Text>
+                <View style={[styles.flagDot, { backgroundColor: tierColor }]} />
                 <Text style={styles.flagName}>
-                  t+{Math.max(0, Math.floor(event.timestampMs / 1000))}s · ai{' '}
-                  {Math.round(event.aiTextProb * 100)}% · fraud{' '}
+                  t+{Math.max(0, Math.floor(event.timestampMs / 1000))}s \u00B7 ai{' '}
+                  {Math.round(event.aiTextProb * 100)}% \u00B7 fraud{' '}
                   {Math.round(event.fraudProb * 100)}%
                 </Text>
                 <Text style={[styles.flagWeight, { color: tierColor }]}>
@@ -155,6 +158,15 @@ export function ArchiveDetailScreen() {
           <View style={{ height: spacing.xxxl }} />
         </ScrollView>
       </SafeAreaView>
+    </View>
+  );
+}
+
+function RiskStat({ label, value, color }: { label: string; value: string; color: string }) {
+  return (
+    <View style={styles.riskStatCol}>
+      <Text style={styles.riskStatLabel}>{label}</Text>
+      <Text style={[styles.riskStatValue, { color }]}>{value}</Text>
     </View>
   );
 }
@@ -219,12 +231,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backGlyph: {
-    fontSize: 32,
-    color: palette.text[0],
-    lineHeight: 32,
-    marginTop: -4,
-  },
   headerTitle: {
     ...typography.heading,
     color: palette.text[0],
@@ -238,20 +244,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.lg,
-  },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: palette.surface[2],
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-  },
-  avatarGlyph: {
-    fontSize: 28,
-    color: palette.text[1],
-    fontWeight: '300',
   },
   heroText: { flex: 1 },
   callerName: {
@@ -352,40 +344,39 @@ const styles = StyleSheet.create({
     color: palette.text[1],
     flex: 1,
   },
-  flagRow: {
+  riskRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.sm,
+    justifyContent: 'space-around',
+    paddingBottom: spacing.md,
+    marginBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: palette.hairline,
   },
-  flagDot: {
-    color: palette.text[3],
-    fontSize: 8,
+  riskDivider: {
+    width: 1,
+    height: 32,
+    backgroundColor: palette.hairline,
   },
-  flagName: {
-    ...typography.body,
-    color: palette.text[1],
+  riskStatCol: {
+    alignItems: 'center',
     flex: 1,
   },
-  flagWeight: {
-    ...typography.bodyStrong,
-    fontVariant: ['tabular-nums'],
-  },
-  riskSummary: {
-    ...typography.bodyStrong,
-    color: palette.text[0],
-    marginBottom: spacing.xs,
-  },
-  cautiousCopy: {
-    ...typography.caption,
+  riskStatLabel: {
+    ...typography.micro,
     color: palette.text[2],
-    marginBottom: spacing.sm,
+    textTransform: 'uppercase',
+    marginBottom: spacing.xxs,
+  },
+  riskStatValue: {
+    ...typography.heading,
+    fontVariant: ['tabular-nums'],
   },
   chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xs,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.md,
   },
   ruleChip: {
     borderWidth: 1,
@@ -398,6 +389,26 @@ const styles = StyleSheet.create({
   ruleChipText: {
     ...typography.micro,
     color: palette.text[1],
+  },
+  flagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  flagDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  flagName: {
+    ...typography.body,
+    color: palette.text[1],
+    flex: 1,
+  },
+  flagWeight: {
+    ...typography.bodyStrong,
+    fontVariant: ['tabular-nums'],
   },
   missing: {
     ...typography.body,

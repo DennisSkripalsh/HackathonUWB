@@ -2,12 +2,18 @@ const fs = require("fs");
 const path = require("path");
 const nodeDataChannel = require("node-datachannel");
 const { createClient } = require("@supabase/supabase-js");
+const crypto = require("crypto");
 
 // --- Config ---
 const SUPABASE_URL = "https://pummgziabdgoxyhjiybg.supabase.co";
 const SUPABASE_ANON_KEY =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1bW1nemlhYmRnb3h5aGppeWJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcwNTc5ODYsImV4cCI6MjA5MjYzMzk4Nn0.mlpZ2ezSgkO-5_R67f_MCdaLeYlhMkLeebCStOYpPmU";
-const CHANNEL = "call:demo";
+
+const SIGNALING_EVENT = "signaling";
+
+// Peer IDs — must match what the app uses
+const BOT_PEER_ID = "bot-caller";
+const RECEIVER_PEER_ID = process.argv[3] || "device-a";
 
 // Audio file to stream (pass as CLI arg or default)
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
@@ -17,22 +23,21 @@ const OPUS_PAYLOAD_TYPE = 111;
 const OPUS_SSRC = 42;
 const SAMPLE_RATE = 48000;
 const CHANNELS = 2;
-const FRAME_DURATION_MS = 20; // 20ms frames (standard for Opus)
-const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000; // 960 samples
+const FRAME_DURATION_MS = 20;
+const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000;
 
 // --- WAV Parser ---
 function parseWav(filePath) {
   const buffer = fs.readFileSync(filePath);
-  // Find "data" chunk
-  let offset = 12; // skip RIFF header
+  let offset = 12;
   while (offset < buffer.length - 8) {
     const chunkId = buffer.toString("ascii", offset, offset + 4);
     const chunkSize = buffer.readUInt32LE(offset + 4);
     if (chunkId === "fmt ") {
-      const audioFormat = buffer.readUInt16LE(offset + 8);
       const numChannels = buffer.readUInt16LE(offset + 10);
       const sampleRate = buffer.readUInt32LE(offset + 12);
       const bitsPerSample = buffer.readUInt16LE(offset + 22);
+      const audioFormat = buffer.readUInt16LE(offset + 8);
       console.log(`WAV: ${sampleRate}Hz, ${numChannels}ch, ${bitsPerSample}bit, format=${audioFormat}`);
     }
     if (chunkId === "data") {
@@ -45,19 +50,23 @@ function parseWav(filePath) {
 
 // --- Main ---
 async function main() {
-  // Validate audio file exists
   if (!fs.existsSync(audioFile)) {
     console.error(`Audio file not found: ${audioFile}`);
-    console.error("Place a WAV file at bot/audio/ai-voice-sample.wav or pass a path as argument");
-    console.error("Usage: node bot-caller.js [path-to-wav-file]");
+    console.error("Usage: node bot-caller.js [path-to-wav-file] [receiver-peer-id]");
     process.exit(1);
   }
 
   console.log(`Loading audio: ${audioFile}`);
   const pcmData = parseWav(audioFile);
   console.log(`PCM data: ${pcmData.length} bytes`);
+  console.log(`Calling peer: ${RECEIVER_PEER_ID}`);
 
-  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const callId = crypto.randomUUID();
+  console.log(`Call ID: ${callId}`);
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
 
   // Create peer connection
   const peer = new nodeDataChannel.PeerConnection("bot-caller", {
@@ -71,7 +80,6 @@ async function main() {
 
   const track = peer.addTrack(audio);
 
-  // Set up RTP packetizer for Opus
   const rtpConfig = new nodeDataChannel.RtpPacketizationConfig(
     OPUS_SSRC,
     "bot-audio",
@@ -85,11 +93,7 @@ async function main() {
 
   track.onOpen(() => {
     console.log("Track opened — streaming audio...");
-
-    // Stream PCM data as Opus frames
-    // Note: In production you'd encode PCM to Opus. For demo purposes,
-    // we send raw PCM chunks. The receiving side gets raw audio data.
-    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS; // 16-bit samples
+    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS;
     let offset = 0;
 
     streamingInterval = setInterval(() => {
@@ -98,22 +102,18 @@ async function main() {
         clearInterval(streamingInterval);
         return;
       }
-
       const end = Math.min(offset + bytesPerFrame, pcmData.length);
       const frame = pcmData.slice(offset, end);
-
       try {
         track.sendMessageBinary(frame);
       } catch (err) {
         console.error("Send error:", err.message);
         clearInterval(streamingInterval);
       }
-
       offset = end;
     }, FRAME_DURATION_MS);
   });
 
-  // ICE / connection state logging
   peer.onStateChange((state) => {
     console.log("Connection state:", state);
   });
@@ -122,66 +122,142 @@ async function main() {
     console.log("Gathering state:", state);
   });
 
-  // Subscribe to Supabase channel for signaling
-  const channel = supabase.channel(CHANNEL);
-
-  // Listen for SDP answer from the phone
-  channel.on("broadcast", { event: "sdp-answer" }, async (payload) => {
-    console.log("Received SDP answer from phone");
-    const answer = payload.payload;
-    peer.setRemoteDescription(answer.sdp, answer.type);
+  // --- Step 1: Subscribe to the call room channel ---
+  const callChannel = supabase.channel(`call:${callId}`, {
+    config: { broadcast: { self: false } },
   });
 
-  // Listen for ICE candidates from the phone
-  channel.on("broadcast", { event: "ice-candidate" }, (payload) => {
-    const candidate = payload.payload;
-    console.log("Received ICE candidate from phone");
-    peer.addRemoteCandidate(candidate.candidate, candidate.mid);
-  });
+  callChannel.on("broadcast", { event: SIGNALING_EVENT }, (envelope) => {
+    const msg = envelope?.payload || envelope;
+    if (!msg || !msg.kind) return;
 
-  await channel.subscribe((status) => {
-    console.log("Supabase channel:", status);
-  });
+    console.log(`Received: ${msg.kind}`);
 
-  // Wait for subscription
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+    switch (msg.kind) {
+      case "call.accepted":
+        console.log(`Call accepted by ${msg.byPeerId} — sending SDP offer...`);
+        // Set local description and send offer once gathering completes
+        peer.onLocalCandidate((candidate, mid) => {
+          console.log("Sending ICE candidate");
+          callChannel.send({
+            type: "broadcast",
+            event: SIGNALING_EVENT,
+            payload: {
+              kind: "ice.candidate",
+              callId,
+              candidate,
+              sdpMid: mid,
+              sdpMLineIndex: 0,
+              usernameFragment: null,
+            },
+          });
+        });
 
-  // Collect ICE candidates and send them
-  peer.onLocalCandidate((candidate, mid) => {
-    console.log("Sending ICE candidate");
-    channel.send({
-      type: "broadcast",
-      event: "ice-candidate",
-      payload: { candidate, mid },
-    });
-  });
+        peer.onGatheringStateChange((state) => {
+          if (state === "complete") {
+            const desc = peer.localDescription();
+            console.log("Sending SDP offer...");
+            callChannel.send({
+              type: "broadcast",
+              event: SIGNALING_EVENT,
+              payload: {
+                kind: "sdp.offer",
+                callId,
+                type: "offer",
+                sdp: desc.sdp,
+              },
+            });
+          }
+        });
 
-  // Set local description and send offer
-  peer.setLocalDescription();
+        peer.setLocalDescription();
+        break;
 
-  // Wait for gathering to complete, then send offer
-  peer.onGatheringStateChange((state) => {
-    if (state === "complete") {
-      const desc = peer.localDescription();
-      console.log("Sending SDP offer to phone...");
-      channel.send({
-        type: "broadcast",
-        event: "sdp-offer",
-        payload: { sdp: desc.sdp, type: desc.type },
-      });
+      case "sdp.answer":
+        console.log("Received SDP answer");
+        peer.setRemoteDescription(msg.sdp, msg.type);
+        break;
+
+      case "ice.candidate":
+        if (msg.candidate) {
+          console.log("Received ICE candidate");
+          peer.addRemoteCandidate(msg.candidate, msg.sdpMid || "0");
+        }
+        break;
+
+      case "call.end":
+      case "call.reject":
+        console.log(`Call ${msg.kind} — stopping.`);
+        if (streamingInterval) clearInterval(streamingInterval);
+        peer.close();
+        process.exit(0);
+        break;
     }
   });
 
-  // Keep process alive
-  console.log("Bot caller running. Waiting for phone to answer...");
+  await new Promise((resolve, reject) => {
+    callChannel.subscribe((status, err) => {
+      if (status === "SUBSCRIBED") {
+        console.log("Subscribed to call room:", `call:${callId}`);
+        resolve();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        reject(new Error(`Call channel subscribe failed: ${status}`));
+      }
+    });
+  });
+
+  // --- Step 2: Send call invite to receiver's inbox ---
+  const inboxChannel = supabase.channel(`inbox:${RECEIVER_PEER_ID}`, {
+    config: { broadcast: { self: false } },
+  });
+
+  await new Promise((resolve, reject) => {
+    inboxChannel.subscribe((status, err) => {
+      if (status === "SUBSCRIBED") {
+        console.log("Subscribed to inbox:", `inbox:${RECEIVER_PEER_ID}`);
+        resolve();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        reject(new Error(`Inbox channel subscribe failed: ${status}`));
+      }
+    });
+  });
+
+  // Small delay to ensure channel is ready
+  await new Promise((r) => setTimeout(r, 500));
+
+  const invite = {
+    kind: "call.invite",
+    callId,
+    callerId: BOT_PEER_ID,
+    receiverId: RECEIVER_PEER_ID,
+    createdAt: new Date().toISOString(),
+  };
+
+  console.log("Sending call invite...");
+  const sendResult = await inboxChannel.send({
+    type: "broadcast",
+    event: SIGNALING_EVENT,
+    payload: invite,
+  });
+  console.log("Invite send result:", sendResult);
+
+  console.log("\nBot caller running. Waiting for phone to answer...");
   console.log("Press Ctrl+C to stop.\n");
 
   process.on("SIGINT", () => {
     console.log("\nStopping bot...");
     if (streamingInterval) clearInterval(streamingInterval);
-    supabase.removeChannel(channel);
-    peer.close();
-    process.exit(0);
+    callChannel.send({
+      type: "broadcast",
+      event: SIGNALING_EVENT,
+      payload: { kind: "call.end", callId, reason: "bot-hangup" },
+    });
+    setTimeout(() => {
+      supabase.removeChannel(callChannel);
+      supabase.removeChannel(inboxChannel);
+      peer.close();
+      process.exit(0);
+    }, 500);
   });
 }
 

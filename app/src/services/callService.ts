@@ -16,7 +16,7 @@ import {
   reportIncomingCall as nativeReportIncomingCall,
   startOutgoingCall as nativeStartOutgoingCall,
 } from '../bridge/nativeCallBridge';
-import { AppState, type AppStateStatus } from 'react-native';
+import { Alert, AppState, type AppStateStatus } from 'react-native';
 import {
   CallState,
   createIdleCallSessionSnapshot,
@@ -293,14 +293,20 @@ async function handleInboundInviteFromPushAsync(
 }
 
 async function ensureInviteInbox(): Promise<void> {
+  console.log(`[callService] ensureInviteInbox: inviteInboxUnsub=${inviteInboxUnsub != null}, localPeerId=${localPeerId}, started=${started}`);
   if (inviteInboxUnsub != null || localPeerId == null || !started) {
+    console.log('[callService] ensureInviteInbox: skipped (precondition not met)');
     return;
   }
   try {
+    console.log(`[callService] joining inbox for peer: ${localPeerId}`);
     inviteInboxUnsub = await joinInviteInbox(localPeerId, handleInboundInvite);
+    console.log('[callService] inbox subscribed OK');
+    Alert.alert('Inbox OK', `Subscribed to inbox:${localPeerId}`);
     setSignalingIssue(null);
   } catch (e) {
     console.warn('[callService] joinInviteInbox failed', e);
+    Alert.alert('Inbox FAILED', String(e));
     recordSignalingIssue(e);
   }
 }

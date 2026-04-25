@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { callActions, useCall } from '../../state';
+import { Avatar } from '../../components/Avatar';
+import { Icon } from '../../components/Icon';
 import {
   elevation,
   palette,
@@ -77,9 +79,11 @@ export function IncomingCallScreen() {
                 { transform: [{ scale: ringScale }], opacity: ringOpacity },
               ]}
             />
-            <View style={styles.avatar}>
-              <Text style={styles.avatarGlyph}>?</Text>
-            </View>
+            <Avatar
+              name={caller?.displayName}
+              size={120}
+              borderColor={palette.hairline}
+            />
           </View>
           <Text style={styles.callerName}>
             {caller?.displayName ?? 'Unknown caller'}
@@ -93,13 +97,13 @@ export function IncomingCallScreen() {
             label="Decline"
             color={palette.warn.hard}
             onPress={decline}
-            glyph="✕"
+            icon="close"
           />
           <ActionCircle
             label="Accept"
             color={palette.accent[500]}
             onPress={answer}
-            glyph="✓"
+            icon="phone"
           />
         </View>
       </SafeAreaView>
@@ -110,12 +114,12 @@ export function IncomingCallScreen() {
 function ActionCircle({
   label,
   color,
-  glyph,
+  icon,
   onPress,
 }: {
   label: string;
   color: string;
-  glyph: string;
+  icon: 'close' | 'phone';
   onPress: () => void;
 }) {
   return (
@@ -128,7 +132,7 @@ function ActionCircle({
           elevation.lg,
         ]}
       >
-        <Text style={actionStyles.glyph}>{glyph}</Text>
+        <Icon name={icon} size={32} color="#FFFFFF" />
       </Pressable>
       <Text style={actionStyles.label}>{label}</Text>
     </View>
@@ -173,22 +177,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: palette.accent[500],
   },
-  avatar: {
-    width: 132,
-    height: 132,
-    borderRadius: 66,
-    backgroundColor: palette.surface[1],
-    borderWidth: 1.5,
-    borderColor: palette.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...elevation.md,
-  },
-  avatarGlyph: {
-    fontSize: 56,
-    color: palette.text[2],
-    fontWeight: '300',
-  },
   callerName: {
     ...typography.title,
     color: palette.text[0],
@@ -219,11 +207,6 @@ const actionStyles = StyleSheet.create({
     borderRadius: 38,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  glyph: {
-    fontSize: 32,
-    color: '#FFFFFF',
-    fontWeight: '700',
   },
   label: {
     ...typography.caption,

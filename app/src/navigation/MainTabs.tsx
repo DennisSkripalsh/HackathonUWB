@@ -1,15 +1,13 @@
 /**
  * Bottom tab navigator — Home, Archives, Settings.
  * Centered floating "island" tab bar with strong glass + heavy radius.
- *
- * Centering uses real runtime screen width so the bar sits exactly
- * centered regardless of device size and React Navigation's outer wrapper.
  */
 import React from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { elevation, palette, radii, spacing, typography } from '../theme';
+import { elevation, palette, spacing, typography } from '../theme';
 import { BlurSurface } from '../components/glass';
+import { Icon, type IconName } from '../components/Icon';
 import {
   ArchivesScreen,
   HomeScreen,
@@ -19,10 +17,10 @@ import type { MainTabParamList } from './types';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-const TAB_GLYPHS: Record<keyof MainTabParamList, string> = {
-  Home: '◇',
-  Archives: '☰',
-  Settings: '⚙',
+const TAB_ICONS: Record<keyof MainTabParamList, IconName> = {
+  Home: 'shield',
+  Archives: 'archive',
+  Settings: 'settings',
 };
 
 const ISLAND_HEIGHT = 64;
@@ -80,7 +78,7 @@ export function MainTabs() {
         tabBarInactiveTintColor: palette.text[2],
         tabBarLabelStyle: styles.label,
         tabBarIcon: ({ color }) => (
-          <Text style={[styles.glyph, { color }]}>{TAB_GLYPHS[route.name]}</Text>
+          <Icon name={TAB_ICONS[route.name]} size={22} color={color} />
         ),
       })}
     >
@@ -95,10 +93,6 @@ const styles = StyleSheet.create({
   tabItem: {
     height: '100%',
     paddingVertical: spacing.xs,
-  },
-  glyph: {
-    fontSize: 22,
-    lineHeight: 24,
   },
   label: {
     ...typography.micro,

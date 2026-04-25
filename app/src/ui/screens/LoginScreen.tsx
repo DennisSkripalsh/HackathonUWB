@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassButton, GlassCard } from '../../components/glass';
+import { Icon } from '../../components/Icon';
 import { useSession } from '../../state';
 import {
   elevation,
@@ -96,8 +97,8 @@ export function LoginScreen() {
                 { opacity: heroOpacity, transform: [{ translateY: heroLift }] },
               ]}
             >
-              <View style={styles.flameWrap}>
-                <Text style={styles.flame}>◐</Text>
+              <View style={styles.logoWrap}>
+                <Icon name="shield" size={48} color={palette.accent[500]} />
               </View>
               <Text style={styles.brand}>Hestia</Text>
               <Text style={styles.tagline}>
@@ -129,7 +130,7 @@ export function LoginScreen() {
                 <TextInput
                   value={password}
                   onChangeText={setPassword}
-                  placeholder="••••••••"
+                  placeholder="\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
                   placeholderTextColor={palette.text[3]}
                   secureTextEntry
                   autoCapitalize="none"
@@ -185,7 +186,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.xxxl,
   },
-  flameWrap: {
+  logoWrap: {
     width: 96,
     height: 96,
     borderRadius: radii.xl,
@@ -196,11 +197,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: spacing.xl,
     ...elevation.md,
-  },
-  flame: {
-    fontSize: 56,
-    lineHeight: 60,
-    color: palette.accent[500],
   },
   brand: {
     ...typography.display,

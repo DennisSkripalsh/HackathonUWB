@@ -229,7 +229,9 @@ export async function joinInviteInbox(
     });
 
     await new Promise<void>((resolve, reject) => {
+      console.log(`[signaling] subscribing to channel: ${inboxChannelName(localUserId)}`);
       channel.subscribe((status, err) => {
+        console.log(`[signaling] inbox subscribe status: ${status}`, err ?? '');
         if (status === 'SUBSCRIBED') {
           resolve();
         } else if (
@@ -249,6 +251,7 @@ export async function joinInviteInbox(
       });
     });
 
+    console.log(`[signaling] inbox subscribed for ${localUserId}`);
     inboxRooms.set(localUserId, entry);
   }
 

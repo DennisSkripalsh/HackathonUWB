@@ -1,9 +1,5 @@
 /**
  * HomeScreen — protection status + recent flagged calls + floating Place-call FAB.
- *
- * Demo controls live in the Settings tab.
- * Real outgoing calls are placed via a bottom-sheet modal launched from
- * the FAB at the bottom-right of the screen.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +16,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlassCard } from '../../components/glass';
+import { Avatar } from '../../components/Avatar';
+import { Icon } from '../../components/Icon';
 import { useArchive, useSession } from '../../state';
 import {
   elevation,
@@ -125,7 +123,7 @@ export function HomeScreen() {
             <View style={styles.statusListening}>
               <View style={styles.listeningDot} />
               <Text style={styles.statusListeningText}>
-                Listening on @{handle ?? '—'}
+                Listening on @{handle ?? '\u2014'}
               </Text>
             </View>
 
@@ -169,7 +167,7 @@ export function HomeScreen() {
         </ScrollView>
       </SafeAreaView>
 
-      {/* Floating "📞 New call" pill — anchored bottom-right above the tab bar */}
+      {/* Floating "New call" pill */}
       <View style={styles.fabAnchor} pointerEvents="box-none">
         <Animated.View style={{ transform: [{ scale: fabScale }] }}>
           <Pressable
@@ -181,7 +179,7 @@ export function HomeScreen() {
             ]}
             android_ripple={{ color: 'rgba(255,255,255,0.18)' }}
           >
-            <Text style={styles.fabGlyph}>☎</Text>
+            <Icon name="phone" size={18} color="#FFFFFF" />
             <Text style={styles.fabLabel}>New call</Text>
           </Pressable>
         </Animated.View>
@@ -201,9 +199,11 @@ function RecentRow({ item }: { item: FlaggedCall }) {
   return (
     <GlassCard intensity="soft" padding="md" radius="md">
       <View style={recentStyles.row}>
-        <View style={[recentStyles.avatar, { borderColor: tierColor }]}>
-          <Text style={recentStyles.avatarGlyph}>?</Text>
-        </View>
+        <Avatar
+          name={item.caller.displayName}
+          size={36}
+          borderColor={tierColor}
+        />
         <View style={recentStyles.body}>
           <Text style={recentStyles.caller} numberOfLines={1}>
             {item.caller.displayName}
@@ -359,7 +359,7 @@ const styles = StyleSheet.create({
   fabAnchor: {
     position: 'absolute',
     right: spacing.xl,
-    bottom: 96, // clears the floating tab bar (height 64 + bottom 24 = ~88)
+    bottom: 96,
   },
   fab: {
     flexDirection: 'row',
@@ -370,10 +370,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: palette.accent[500],
     overflow: 'hidden',
-  },
-  fabGlyph: {
-    color: '#FFFFFF',
-    fontSize: 18,
   },
   fabLabel: {
     ...typography.bodyStrong,
@@ -403,20 +399,6 @@ const recentStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: palette.surface[2],
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-  },
-  avatarGlyph: {
-    color: palette.text[1],
-    fontWeight: '300',
-    fontSize: 15,
   },
   body: { flex: 1 },
   caller: {

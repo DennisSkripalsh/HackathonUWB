@@ -85,7 +85,10 @@ export function HardWarning({ visible, onAcknowledge, onEndCall }: Props) {
             style={styles.card}
           >
             <View style={styles.iconWrap}>
-              <Text style={styles.iconGlyph}>!</Text>
+              <View style={styles.exclamation}>
+                <View style={styles.exclamationBar} />
+                <View style={styles.exclamationDot} />
+              </View>
             </View>
             <Text style={styles.title}>Suspected scam call</Text>
             <Text style={styles.body}>
@@ -134,17 +137,28 @@ const styles = StyleSheet.create({
   iconWrap: {
     width: 64,
     height: 64,
-    borderRadius: radii.xl,
+    borderRadius: 32,
     backgroundColor: palette.warn.hard,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.lg,
   },
-  iconGlyph: {
-    fontSize: 36,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    lineHeight: 40,
+  exclamation: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  exclamationBar: {
+    width: 4,
+    height: 22,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 2,
+  },
+  exclamationDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#FFFFFF',
   },
   title: {
     ...typography.title,
