@@ -5,7 +5,11 @@
   "main": "bot-caller.js",
   "scripts": {
     "call": "node bot-caller.js",
-    "test-signaling": "node test-signaling.js"
+    "test-signaling": "node test-signaling.js",
+    "calibrate:preflight": "node calibration-sweep.js --preflight",
+    "calibrate:sweep": "node calibration-sweep.js",
+    "calibrate:evaluate": "node evaluate-calibration.js",
+    "calibrate:evaluate-latest": "node evaluate-calibration.js --latest"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",

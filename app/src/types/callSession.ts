@@ -84,6 +84,52 @@ export interface CallSessionSnapshot {
   textRuleHits: string[];
 }
 
+export interface CallEvidenceSegment {
+  startMs: number;
+  endMs: number;
+  text: string;
+  asrConfidence: number;
+  tokenCount: number;
+}
+
+export interface CallEvidenceTextRiskEvent {
+  timestampMs: number;
+  aiTextProb: number;
+  fraudProb: number;
+  ruleHits: string[];
+  reasonText: string;
+  confidence: number;
+  modelId: string;
+  modelLatencyMs: number;
+  awardedPoints: number;
+}
+
+export interface CallEvidencePayload {
+  schemaVersion: number;
+  callId: string;
+  endedAtMs: number;
+  segments: CallEvidenceSegment[];
+  textRiskEvents: CallEvidenceTextRiskEvent[];
+  aiTextMaxProb: number;
+  fraudMaxProb: number;
+  textModelId: string;
+  textModelLatencyMsP95Hint: number;
+  finalTextPoints: number;
+}
+
+export const CallEvidenceBridgeKeys = {
+  schemaVersion: 'schemaVersion',
+  callId: 'callId',
+  endedAtMs: 'endedAtMs',
+  segments: 'segments',
+  textRiskEvents: 'textRiskEvents',
+  aiTextMaxProb: 'aiTextMaxProb',
+  fraudMaxProb: 'fraudMaxProb',
+  textModelId: 'textModelId',
+  textModelLatencyMsP95Hint: 'textModelLatencyMsP95Hint',
+  finalTextPoints: 'finalTextPoints',
+} as const;
+
 export function createIdleCallSessionSnapshot(
   overrides: Partial<Pick<CallSessionSnapshot, 'callId' | 'peerId'>> = {},
 ): CallSessionSnapshot {
@@ -121,6 +167,29 @@ function readOptionalMillis(value: unknown): number | null {
 
 function readFiniteNumber(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function readStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((it): it is string => typeof it === 'string')
+    : [];
+}
+
+const MAX_EVIDENCE_SEGMENTS = 64;
+const MAX_EVIDENCE_EVENTS = 96;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readNonNegativeFiniteNumber(value: unknown, fallback = 0): number {
+  const parsed = readFiniteNumber(value, fallback);
+  return parsed >= 0 ? parsed : fallback;
+}
+
+function readUnitInterval(value: unknown): number {
+  const parsed = readFiniteNumber(value, 0);
+  return Math.max(0, Math.min(1, parsed));
 }
 
 export function callSessionSnapshotFromBridge(
@@ -173,14 +242,13 @@ export function callSessionSnapshotFromBridge(
       typeof raw[CallSessionBridgeKeys.lastTranscriptSnippet] === 'string'
         ? (raw[CallSessionBridgeKeys.lastTranscriptSnippet] as string)
         : '',
-    textAiProb: readFiniteNumber(raw[CallSessionBridgeKeys.textAiProb], 0),
-    textFraudProb: readFiniteNumber(raw[CallSessionBridgeKeys.textFraudProb], 0),
-    textRiskPoints: readFiniteNumber(raw[CallSessionBridgeKeys.textRiskPoints], 0),
-    textRuleHits: Array.isArray(raw[CallSessionBridgeKeys.textRuleHits])
-      ? (raw[CallSessionBridgeKeys.textRuleHits] as unknown[]).filter(
-          (it): it is string => typeof it === 'string',
-        )
-      : [],
+    textAiProb: readUnitInterval(raw[CallSessionBridgeKeys.textAiProb]),
+    textFraudProb: readUnitInterval(raw[CallSessionBridgeKeys.textFraudProb]),
+    textRiskPoints: readNonNegativeFiniteNumber(
+      raw[CallSessionBridgeKeys.textRiskPoints],
+      0,
+    ),
+    textRuleHits: readStringArray(raw[CallSessionBridgeKeys.textRuleHits]),
   };
 }
 
@@ -206,5 +274,86 @@ export function callSessionSnapshotToBridge(
     [CallSessionBridgeKeys.textFraudProb]: snapshot.textFraudProb,
     [CallSessionBridgeKeys.textRiskPoints]: snapshot.textRiskPoints,
     [CallSessionBridgeKeys.textRuleHits]: snapshot.textRuleHits,
+  };
+}
+
+export function callEvidencePayloadFromBridge(
+  raw: Record<string, unknown>,
+): CallEvidencePayload {
+  const callIdRaw = raw[CallEvidenceBridgeKeys.callId];
+  if (typeof callIdRaw !== 'string' || callIdRaw.trim().length === 0) {
+    throw new Error('Missing callId in call evidence payload');
+  }
+  const callId = callIdRaw.trim();
+
+  const schemaVersion = readNonNegativeFiniteNumber(
+    raw[CallEvidenceBridgeKeys.schemaVersion],
+    0,
+  );
+  if (schemaVersion < 1) {
+    throw new Error(`Unsupported call evidence schema version: ${schemaVersion}`);
+  }
+
+  const segments: CallEvidenceSegment[] = Array.isArray(
+    raw[CallEvidenceBridgeKeys.segments],
+  )
+    ? (raw[CallEvidenceBridgeKeys.segments] as unknown[])
+        .slice(0, MAX_EVIDENCE_SEGMENTS)
+        .filter(isRecord)
+        .map((segment) => {
+          const startMs = readNonNegativeFiniteNumber(segment.startMs, 0);
+          const endMs = readNonNegativeFiniteNumber(segment.endMs, startMs);
+          return {
+            startMs,
+            endMs: endMs >= startMs ? endMs : startMs,
+            text: typeof segment.text === 'string' ? segment.text : '',
+            asrConfidence: readUnitInterval(segment.asrConfidence),
+            tokenCount: readNonNegativeFiniteNumber(segment.tokenCount, 0),
+          };
+        })
+    : [];
+
+  const textRiskEvents: CallEvidenceTextRiskEvent[] = Array.isArray(
+    raw[CallEvidenceBridgeKeys.textRiskEvents],
+  )
+    ? (raw[CallEvidenceBridgeKeys.textRiskEvents] as unknown[])
+        .slice(0, MAX_EVIDENCE_EVENTS)
+        .filter(isRecord)
+        .map((event) => ({
+          timestampMs: readNonNegativeFiniteNumber(event.timestampMs, 0),
+          aiTextProb: readUnitInterval(event.aiTextProb),
+          fraudProb: readUnitInterval(event.fraudProb),
+          ruleHits: readStringArray(event.ruleHits),
+          reasonText: typeof event.reasonText === 'string' ? event.reasonText : '',
+          confidence: readUnitInterval(event.confidence),
+          modelId: typeof event.modelId === 'string' ? event.modelId : '',
+          modelLatencyMs: readNonNegativeFiniteNumber(event.modelLatencyMs, 0),
+          awardedPoints: readNonNegativeFiniteNumber(event.awardedPoints, 0),
+        }))
+    : [];
+
+  return {
+    schemaVersion,
+    callId,
+    endedAtMs: readNonNegativeFiniteNumber(
+      raw[CallEvidenceBridgeKeys.endedAtMs],
+      Date.now(),
+    ),
+    segments,
+    textRiskEvents,
+    aiTextMaxProb: readUnitInterval(raw[CallEvidenceBridgeKeys.aiTextMaxProb]),
+    fraudMaxProb: readUnitInterval(raw[CallEvidenceBridgeKeys.fraudMaxProb]),
+    textModelId:
+      typeof raw[CallEvidenceBridgeKeys.textModelId] === 'string'
+        ? (raw[CallEvidenceBridgeKeys.textModelId] as string)
+        : '',
+    textModelLatencyMsP95Hint: readNonNegativeFiniteNumber(
+      raw[CallEvidenceBridgeKeys.textModelLatencyMsP95Hint],
+      0,
+    ),
+    finalTextPoints: readNonNegativeFiniteNumber(
+      raw[CallEvidenceBridgeKeys.finalTextPoints],
+      0,
+    ),
   };
 }

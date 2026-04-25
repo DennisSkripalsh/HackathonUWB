@@ -64,7 +64,7 @@ export function HardWarning({ visible, onAcknowledge, onEndCall }: Props) {
       {/* Strong blur backdrop so the underlying call surface
           becomes ambient — no text from below reads through. */}
       <BlurView
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
         blurType="dark"
         blurAmount={32}
         reducedTransparencyFallbackColor="rgba(10, 14, 28, 0.86)"

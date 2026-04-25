@@ -26,6 +26,12 @@ public struct ScoreEngineDebugSnapshot: Sendable {
     public let perSourceSampleCounts: [ScoreSource: Int]
 }
 
+public struct ScoreContributionDebugEntry: Sendable {
+    public let source: ScoreSource
+    public let score: Int
+    public let samples: Int
+}
+
 /// Rolling score accumulator used by the analyzer pipeline.
 ///
 /// Behavior:
@@ -112,6 +118,49 @@ public final class ScoreEngine {
             perSourceScores: compactedScores(),
             perSourceSampleCounts: compactedCounts()
         )
+    }
+
+    public func scoreContributionEntries(nowMs: UInt64) -> [ScoreContributionDebugEntry] {
+        trimExpired(nowMs: nowMs)
+        var entries: [ScoreContributionDebugEntry] = []
+        for source in ScoreSource.allCases {
+            let score = perSourceScores[source] ?? 0
+            let samples = perSourceSampleCounts[source] ?? 0
+            guard score != 0 || samples > 0 else { continue }
+            entries.append(
+                ScoreContributionDebugEntry(
+                    source: source,
+                    score: score,
+                    samples: samples
+                )
+            )
+        }
+        return entries.sorted { lhs, rhs in
+            if lhs.score == rhs.score {
+                return lhs.source.rawValue < rhs.source.rawValue
+            }
+            return lhs.score > rhs.score
+        }
+    }
+
+    public func rollingScore(for sources: [ScoreSource], nowMs: UInt64) -> Int {
+        trimExpired(nowMs: nowMs)
+        var total = 0
+        for source in sources {
+            total += perSourceScores[source] ?? 0
+        }
+        return max(0, total)
+    }
+
+    public func remainingBudget(
+        for sources: [ScoreSource],
+        maxShareOfThreshold: Double,
+        nowMs: UInt64
+    ) -> Int {
+        let clampedShare = min(1.0, max(0.0, maxShareOfThreshold))
+        let maxBudget = Int((Double(threshold) * clampedShare).rounded(.down))
+        let used = rollingScore(for: sources, nowMs: nowMs)
+        return max(0, maxBudget - used)
     }
 
     private func trimExpired(nowMs: UInt64) {

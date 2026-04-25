@@ -35,7 +35,7 @@ export type FlaggedCallEvidence = {
 export type FlaggedCall = {
   id: string;
   callId?: string;
-  source?: 'seed' | 'native';
+  source?: 'seed' | 'native' | 'demo';
   caller: Caller;
   date: string; // human-readable (e.g. "Today, 2:14 PM")
   durationSec: number;
@@ -44,6 +44,12 @@ export type FlaggedCall = {
   timeline: ScoreSample[];
   // Seed calls contain mocked transcript. Real native calls are evidence-backed.
   transcript: string[];
+  transcriptSegments?: Array<{
+    startMs: number;
+    endMs: number;
+    text: string;
+    asrConfidence: number;
+  }>;
   textRiskEvents?: TextRiskEvent[];
   aiTextMaxProb?: number;
   fraudMaxProb?: number;
@@ -133,6 +139,20 @@ function transcriptFromEvidence(evidence: FlaggedCallEvidence): string[] {
   return Array.from(new Set(lines)).slice(0, 8);
 }
 
+function transcriptSegmentsFromEvidence(
+  evidence: FlaggedCallEvidence,
+): FlaggedCall['transcriptSegments'] {
+  return evidence.segments
+    .map((segment) => ({
+      startMs: segment.startMs,
+      endMs: segment.endMs,
+      text: segment.text.trim(),
+      asrConfidence: segment.asrConfidence,
+    }))
+    .filter((segment) => segment.text.length > 0)
+    .slice(0, 12);
+}
+
 export const useArchive = create<Store>((set, get) => ({
   flaggedCalls: seed,
   addFlaggedCall: entry => {
@@ -154,6 +174,7 @@ export const useArchive = create<Store>((set, get) => ({
     if (!callId) return;
     set(s => {
       const transcript = transcriptFromEvidence(evidence);
+      const transcriptSegments = transcriptSegmentsFromEvidence(evidence);
       let didUpdateExisting = false;
       const updated = s.flaggedCalls.map(call => {
         if (call.callId !== callId && call.id !== `call-${callId}`) {
@@ -162,9 +183,20 @@ export const useArchive = create<Store>((set, get) => ({
         didUpdateExisting = true;
         return {
           ...call,
-          source: 'native',
+          source: 'native' as const,
           callId,
-          transcript: transcript.length > 0 ? transcript : call.transcript,
+          transcript:
+            transcript.length > 0
+              ? transcript
+              : call.source === 'native'
+                ? []
+                : call.transcript,
+          transcriptSegments:
+            (transcriptSegments?.length ?? 0) > 0
+              ? transcriptSegments
+              : call.source === 'native'
+                ? []
+                : call.transcriptSegments,
           textRiskEvents: evidence.textRiskEvents,
           aiTextMaxProb: evidence.aiTextMaxProb,
           fraudMaxProb: evidence.fraudMaxProb,
@@ -179,7 +211,7 @@ export const useArchive = create<Store>((set, get) => ({
           {
             id: `call-${callId}`,
             callId,
-            source: 'native',
+            source: 'native' as const,
             caller: {
               handle: 'unknown',
               displayName: 'Unknown caller',
@@ -187,10 +219,11 @@ export const useArchive = create<Store>((set, get) => ({
             },
             date: formatDate(new Date(evidence.endedAtMs)),
             durationSec: 0,
-            tier: evidence.finalTextPoints > 0 ? 'soft' : 'hard',
+            tier: evidence.finalTextPoints >= 8 ? 'hard' : 'soft',
             peakScore: 0,
             timeline: [],
             transcript,
+            transcriptSegments,
             textRiskEvents: evidence.textRiskEvents,
             aiTextMaxProb: evidence.aiTextMaxProb,
             fraudMaxProb: evidence.fraudMaxProb,

@@ -17,15 +17,29 @@ end
 target 'Hestia' do
   config = use_native_modules!
 
-  # Phase 1 (Whisper): optional CocoaPods wiring for a vendored whisper.cpp checkout.
-  # Expected local path (submodule/vendor drop):
-  #   app/vendor/whisper.cpp/whisper.cpp.podspec
-  whisper_cpp_local_path = File.expand_path('../vendor/whisper.cpp', __dir__)
+  # Whisper runtime integration (demo-ready / deterministic):
+  # - Optional by default: app still builds without runtime and safely falls back.
+  # - If WHISPER_CPP_REQUIRED=1, pod install fails fast when runtime is missing.
+  # - Override location with WHISPER_CPP_LOCAL_PATH; default is ../vendor/whisper.cpp.
+  # - Force disabled mode with WHISPER_CPP_DISABLED=1 even if vendor path exists.
+  whisper_cpp_required = ENV['WHISPER_CPP_REQUIRED'] == '1'
+  whisper_cpp_disabled = ENV['WHISPER_CPP_DISABLED'] == '1'
+  whisper_cpp_local_path = ENV['WHISPER_CPP_LOCAL_PATH'] || File.expand_path('../vendor/whisper.cpp', __dir__)
   whisper_cpp_podspec = File.join(whisper_cpp_local_path, 'whisper.cpp.podspec')
-  if File.exist?(whisper_cpp_podspec)
-    pod 'whisper.cpp', :path => whisper_cpp_local_path
+  whisper_cpp_enabled = !whisper_cpp_disabled && File.exist?(whisper_cpp_podspec)
+
+  if whisper_cpp_enabled
+    pod 'whisper.cpp', :path => whisper_cpp_local_path, :modular_headers => true
+    Pod::UI.puts "[Whisper] Runtime ENABLED via local pod: #{whisper_cpp_local_path}".green
   else
-    Pod::UI.puts '[Whisper] vendor/whisper.cpp not found yet; skipping pod. Add model + vendor checkout to enable native decode.'
+    reason = whisper_cpp_disabled ? 'forced disabled by WHISPER_CPP_DISABLED=1' : "podspec missing at #{whisper_cpp_podspec}"
+    message = "[Whisper] Runtime NOT linked (#{reason}). "\
+      "Transcription will run in safe no-output fallback mode."
+    if whisper_cpp_required
+      raise Pod::Informative, "#{message} Set WHISPER_CPP_LOCAL_PATH or provide vendor/whisper.cpp."
+    else
+      Pod::UI.puts message.yellow
+    end
   end
 
   use_react_native!(

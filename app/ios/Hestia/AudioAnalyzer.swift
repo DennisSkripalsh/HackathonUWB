@@ -11,6 +11,10 @@ public struct AnalysisUpdate: Sendable {
     public let textAiProb: Double
     public let textFraudProb: Double
     public let textRiskPoints: Int
+    public let textModelConfidence: Double
+    public let textModelId: String
+    public let textModelLatencyMs: UInt64
+    public let textReasonText: String
     public let lastSnippetStartMs: UInt64?
     public let lastSnippetEndMs: UInt64?
     public let lastAsrConfidence: Double
@@ -67,6 +71,7 @@ public struct AnalysisPCMChunk: Sendable {
 public final class AudioAnalyzer {
 
     public static let shared = AudioAnalyzer()
+    private static let textScoreSources: [ScoreSource] = [.textAiStyle, .textFraud]
 
     public weak var delegate: AudioAnalyzerDelegate?
 
@@ -77,15 +82,25 @@ public final class AudioAnalyzer {
         let scoreThreshold: Int
         let scoreWindowMs: UInt64
         let emitEveryNChunks: Int
+        let overloadQueueShare: Double
+        let overloadTextWindowShare: Double
+        let overloadDropCount: Int
+        let debugScoreSnapshotsEnabled: Bool
+        let debugScoreSnapshotEveryNEmits: Int
     }
 
     private let config = Config(
-        maxQueueDepth: 256,
-        maxWorkers: 2,
-        maxInFlightTextWindows: 16,
+        maxQueueDepth: max(32, TextPipelineRuntimeConfig.analyzerMaxQueueDepth),
+        maxWorkers: max(1, TextPipelineRuntimeConfig.analyzerMaxWorkers),
+        maxInFlightTextWindows: max(1, TextPipelineRuntimeConfig.analyzerMaxInFlightTextWindows),
         scoreThreshold: 24,
         scoreWindowMs: 30_000,
-        emitEveryNChunks: 8
+        emitEveryNChunks: max(1, TextPipelineRuntimeConfig.analyzerEmitEveryNChunks),
+        overloadQueueShare: min(1, max(0, TextPipelineRuntimeConfig.analyzerOverloadQueueShare)),
+        overloadTextWindowShare: min(1, max(0, TextPipelineRuntimeConfig.analyzerOverloadTextWindowShare)),
+        overloadDropCount: max(0, TextPipelineRuntimeConfig.analyzerOverloadDropCount),
+        debugScoreSnapshotsEnabled: TextPipelineRuntimeConfig.debugScoreSnapshotsEnabled,
+        debugScoreSnapshotEveryNEmits: max(1, TextPipelineRuntimeConfig.debugScoreSnapshotEveryNEmits)
     )
 
     private let stateQueue = DispatchQueue(label: "com.hackathon.audioanalyzer.state")
@@ -114,12 +129,17 @@ public final class AudioAnalyzer {
     private var lastTextAiProb: Double = 0
     private var lastTextFraudProb: Double = 0
     private var cumulativeTextRiskPoints: Int = 0
+    private var lastTextModelConfidence: Double = 0
+    private var lastTextModelId: String = ""
+    private var lastTextModelLatencyMs: UInt64 = 0
+    private var lastTextReasonText: String = ""
     private var lastSnippetStartMs: UInt64?
     private var lastSnippetEndMs: UInt64?
     private var lastAsrConfidence: Double = 0
     private var lastTokenCount: Int = 0
     private var lastRuleHits: [String] = []
     private var lastAwardedTextDelta: Int = 0
+    private var emitCount = 0
     private let transcriptionBuffer = TranscriptionBuffer()
     private let whisperTranscriber = WhisperTranscriber()
     private let textRiskClassifier = TextRiskClassifier()
@@ -148,12 +168,17 @@ public final class AudioAnalyzer {
             self.lastTextAiProb = 0
             self.lastTextFraudProb = 0
             self.cumulativeTextRiskPoints = 0
+            self.lastTextModelConfidence = 0
+            self.lastTextModelId = ""
+            self.lastTextModelLatencyMs = 0
+            self.lastTextReasonText = ""
             self.lastSnippetStartMs = nil
             self.lastSnippetEndMs = nil
             self.lastAsrConfidence = 0
             self.lastTokenCount = 0
             self.lastRuleHits = []
             self.lastAwardedTextDelta = 0
+            self.emitCount = 0
             self.scoreEngine.reset()
             self.transcriptionBuffer.reset()
             self.whisperTranscriber.resetForCallEnd()
@@ -174,12 +199,17 @@ public final class AudioAnalyzer {
                 self.lastTextAiProb = 0
                 self.lastTextFraudProb = 0
                 self.cumulativeTextRiskPoints = 0
+                self.lastTextModelConfidence = 0
+                self.lastTextModelId = ""
+                self.lastTextModelLatencyMs = 0
+                self.lastTextReasonText = ""
                 self.lastSnippetStartMs = nil
                 self.lastSnippetEndMs = nil
                 self.lastAsrConfidence = 0
                 self.lastTokenCount = 0
                 self.lastRuleHits = []
                 self.lastAwardedTextDelta = 0
+                self.emitCount = 0
             }
             self.emitUpdate(didTriggerAlertNow: false)
         }
@@ -263,14 +293,19 @@ public final class AudioAnalyzer {
         guard chunk.source == .remote else {
             return
         }
-        let windows = transcriptionBuffer.append(chunk: chunk)
+        // Keep text-window ingestion serialized; worker queue is concurrent.
+        let windows = stateQueue.sync {
+            self.transcriptionBuffer.append(chunk: chunk)
+        }
         guard !windows.isEmpty else {
             return
         }
-        for window in windows {
-            guard reserveTextWindowSlot(generation: generation) else {
-                continue
-            }
+        let admittedWindowCount = admitTextWindows(requested: windows.count, generation: generation)
+        guard admittedWindowCount > 0 else {
+            return
+        }
+
+        for window in windows.prefix(admittedWindowCount) {
             whisperTranscriber.transcribe(window: window) { [weak self] segment in
                 guard let self else { return }
                 guard let segment else {
@@ -280,6 +315,7 @@ public final class AudioAnalyzer {
                 self.textRiskClassifier.classify(text: segment.text) { [weak self] modelOutput in
                     guard let self else { return }
                     let ruleHits = self.fraudRuleEngine.evaluate(text: segment.text)
+                    let combinedReasonTags = Array(Set(ruleHits + modelOutput.reasonTags)).sorted()
                     let tokenCount = Self.tokenCount(for: segment.text)
                     let fused = self.textRiskFusion.evaluate(
                         input: TextRiskFusionInput(
@@ -288,7 +324,8 @@ public final class AudioAnalyzer {
                             asrConfidence: segment.confidence,
                             aiTextProb: modelOutput.aiTextProb,
                             fraudProb: modelOutput.fraudProb,
-                            ruleHits: ruleHits
+                            modelConfidence: modelOutput.confidence,
+                            ruleHits: combinedReasonTags
                         )
                     )
 
@@ -297,63 +334,82 @@ public final class AudioAnalyzer {
                         guard generation == self.generation else { return }
                         var didTriggerAlertNow = false
                         var latestSnapshot = self.scoreEngine.currentSnapshot(nowMs: segment.endMs)
-                        let awardedDelta = max(0, fused.awardedTextDelta)
+                        let fusedAwardedDelta = max(0, fused.awardedTextDelta)
                         self.lastTranscriptSnippet = segment.text
                         self.lastTextAiProb = fused.aiTextProb
                         self.lastTextFraudProb = fused.fraudProb
+                        self.lastTextModelConfidence = max(0, min(1, modelOutput.confidence))
+                        self.lastTextModelId = modelOutput.modelId
+                        self.lastTextModelLatencyMs = modelOutput.modelLatencyMs
+                        self.lastTextReasonText = modelOutput.reasonText
                         self.lastSnippetStartMs = segment.startMs
                         self.lastSnippetEndMs = segment.endMs
                         self.lastAsrConfidence = segment.confidence
                         self.lastTokenCount = tokenCount
                         self.lastRuleHits = fused.ruleHits
-                        self.lastAwardedTextDelta = awardedDelta
-                        if awardedDelta > 0 {
+                        self.lastAwardedTextDelta = 0
+                        if fusedAwardedDelta > 0 {
                             let aiWeight = max(0, fused.aiTextProb)
                             let fraudWeight = max(0, fused.fraudProb)
                             let totalWeight = aiWeight + fraudWeight
-                            let aiDelta: Int
+                            let splitAiDelta: Int
                             if totalWeight > 0 {
-                                aiDelta = min(
-                                    awardedDelta,
-                                    Int((Double(awardedDelta) * (aiWeight / totalWeight)).rounded())
+                                splitAiDelta = min(
+                                    fusedAwardedDelta,
+                                    Int((Double(fusedAwardedDelta) * (aiWeight / totalWeight)).rounded())
                                 )
                             } else {
-                                aiDelta = awardedDelta / 2
+                                splitAiDelta = fusedAwardedDelta / 2
                             }
-                            let fraudDelta = max(0, awardedDelta - aiDelta)
-                            let weightedAiDelta = max(
+                            let splitFraudDelta = max(0, fusedAwardedDelta - splitAiDelta)
+                            let proposedAiDelta = max(
                                 0,
-                                Int((Double(aiDelta) * TextPipelineRuntimeConfig.textAiWeight).rounded())
+                                Int((Double(splitAiDelta) * TextPipelineRuntimeConfig.textAiWeight).rounded())
                             )
-                            let weightedFraudDelta = max(
+                            let proposedFraudDelta = max(
                                 0,
-                                Int((Double(fraudDelta) * TextPipelineRuntimeConfig.textFraudWeight).rounded())
+                                Int((Double(splitFraudDelta) * TextPipelineRuntimeConfig.textFraudWeight).rounded())
                             )
+                            var remainingTextBudget = self.scoreEngine.remainingBudget(
+                                for: Self.textScoreSources,
+                                maxShareOfThreshold: self.effectiveMaxTextShareOnStateQueue(),
+                                nowMs: segment.endMs
+                            )
+                            func takeBudget(_ proposed: Int) -> Int {
+                                guard proposed > 0, remainingTextBudget > 0 else { return 0 }
+                                let granted = min(proposed, remainingTextBudget)
+                                remainingTextBudget -= granted
+                                return granted
+                            }
+                            let awardedAiDelta = takeBudget(proposedAiDelta)
+                            let awardedFraudDelta = takeBudget(proposedFraudDelta)
 
-                            if weightedAiDelta > 0 {
+                            if awardedAiDelta > 0 {
                                 let aiSnapshot = self.scoreEngine.ingest(
-                                    delta: weightedAiDelta,
+                                    delta: awardedAiDelta,
                                     source: .textAiStyle,
                                     wallClockMs: segment.endMs
                                 )
                                 latestSnapshot = aiSnapshot
                                 didTriggerAlertNow = didTriggerAlertNow || aiSnapshot.didCrossThreshold
                             }
-                            if weightedFraudDelta > 0 {
+                            if awardedFraudDelta > 0 {
                                 let fraudSnapshot = self.scoreEngine.ingest(
-                                    delta: weightedFraudDelta,
+                                    delta: awardedFraudDelta,
                                     source: .textFraud,
                                     wallClockMs: segment.endMs
                                 )
                                 latestSnapshot = fraudSnapshot
                                 didTriggerAlertNow = didTriggerAlertNow || fraudSnapshot.didCrossThreshold
                             }
-                            self.cumulativeTextRiskPoints += weightedAiDelta + weightedFraudDelta
+                            let awardedTotal = awardedAiDelta + awardedFraudDelta
+                            self.lastAwardedTextDelta = awardedTotal
+                            self.cumulativeTextRiskPoints += awardedTotal
                         }
 
                         let shouldEmit =
                             didTriggerAlertNow ||
-                            awardedDelta > 0 ||
+                            self.lastAwardedTextDelta > 0 ||
                             self.processedChunks % self.config.emitEveryNChunks == 0
                         if shouldEmit {
                             self.emitUpdate(
@@ -363,17 +419,6 @@ public final class AudioAnalyzer {
                                 didTriggerAlertNow: didTriggerAlertNow
                             )
                         }
-
-                        print(
-                            "[WhisperTranscriber] segment callWindow=\(segment.startMs)-\(segment.endMs)ms " +
-                                "confidence=\(String(format: "%.2f", segment.confidence)) text=\"\(segment.text)\""
-                        )
-                        print(
-                            "[TextRisk] aiTextProb=\(String(format: "%.2f", fused.aiTextProb)) " +
-                                "fraudProb=\(String(format: "%.2f", fused.fraudProb)) " +
-                                "ruleHits=\(fused.ruleHits) awardedDelta=\(awardedDelta) " +
-                                "gateFailures=\(fused.gateFailures) suspiciousWindowsSeen=\(fused.suspiciousWindowsSeen)"
-                        )
                     }
                 }
             }
@@ -384,17 +429,20 @@ public final class AudioAnalyzer {
         text.split { $0.isWhitespace }.count
     }
 
-    private func reserveTextWindowSlot(generation: Int) -> Bool {
+    private func admitTextWindows(requested: Int, generation: Int) -> Int {
         stateQueue.sync {
             guard generation == self.generation else {
-                return false
+                return 0
             }
-            guard self.inFlightTextWindows < self.config.maxInFlightTextWindows else {
-                self.droppedTextWindows += 1
-                return false
+            guard requested > 0 else { return 0 }
+            let available = max(0, self.config.maxInFlightTextWindows - self.inFlightTextWindows)
+            let admitted = min(requested, available)
+            let dropped = max(0, requested - admitted)
+            if dropped > 0 {
+                self.droppedTextWindows += dropped
             }
-            self.inFlightTextWindows += 1
-            return true
+            self.inFlightTextWindows += admitted
+            return admitted
         }
     }
 
@@ -407,6 +455,22 @@ public final class AudioAnalyzer {
     private func releaseTextWindowSlotOnStateQueue(generation: Int) {
         guard generation == self.generation else { return }
         self.inFlightTextWindows = max(0, self.inFlightTextWindows - 1)
+    }
+
+    private func effectiveMaxTextShareOnStateQueue() -> Double {
+        let queuePressure = Double(pendingChunks.count) / Double(max(1, config.maxQueueDepth))
+        let textPressure = Double(inFlightTextWindows) / Double(max(1, config.maxInFlightTextWindows))
+        let dropPressure = droppedChunks + droppedTextWindows
+        let overloaded =
+            queuePressure >= config.overloadQueueShare ||
+            textPressure >= config.overloadTextWindowShare ||
+            dropPressure >= config.overloadDropCount
+
+        let baseShare = TextPipelineRuntimeConfig.maxTextScoreShareOfThreshold
+        if overloaded {
+            return min(baseShare, TextPipelineRuntimeConfig.maxTextScoreShareUnderLoad)
+        }
+        return baseShare
     }
 
     private func emitUpdate(
@@ -428,6 +492,10 @@ public final class AudioAnalyzer {
             textAiProb: lastTextAiProb,
             textFraudProb: lastTextFraudProb,
             textRiskPoints: cumulativeTextRiskPoints,
+            textModelConfidence: lastTextModelConfidence,
+            textModelId: lastTextModelId,
+            textModelLatencyMs: lastTextModelLatencyMs,
+            textReasonText: lastTextReasonText,
             lastSnippetStartMs: lastSnippetStartMs,
             lastSnippetEndMs: lastSnippetEndMs,
             lastAsrConfidence: lastAsrConfidence,
@@ -436,5 +504,31 @@ public final class AudioAnalyzer {
             lastAwardedTextDelta: lastAwardedTextDelta
         )
         delegate?.audioAnalyzer(self, didUpdate: update)
+        emitCount += 1
+        maybePrintScoreDebugSnapshot(update: update, nowMs: nowMs)
+    }
+
+    private func maybePrintScoreDebugSnapshot(update: AnalysisUpdate, nowMs: UInt64) {
+        guard config.debugScoreSnapshotsEnabled else { return }
+        let shouldPrint =
+            update.didTriggerAlertNow ||
+            update.lastAwardedTextDelta > 0 ||
+            emitCount % config.debugScoreSnapshotEveryNEmits == 0
+        guard shouldPrint else { return }
+
+        let contributions = scoreEngine
+            .scoreContributionEntries(nowMs: nowMs)
+            .map { "\($0.source.rawValue):\($0.score)/\($0.samples)" }
+            .joined(separator: ",")
+        let queueDepth = pendingChunks.count
+        let textShareCap = effectiveMaxTextShareOnStateQueue()
+        let textUsed = scoreEngine.rollingScore(for: Self.textScoreSources, nowMs: nowMs)
+        print(
+            "[AnalyzerDebug] score=\(update.score)/\(update.threshold) alert=\(update.alertTriggered) " +
+                "delta.text=\(update.lastAwardedTextDelta) text.used=\(textUsed) text.cap.share=\(String(format: "%.2f", textShareCap)) " +
+                "q.depth=\(queueDepth)/\(config.maxQueueDepth) workers=\(activeWorkers)/\(config.maxWorkers) " +
+                "text.inflight=\(inFlightTextWindows)/\(config.maxInFlightTextWindows) dropped=\(droppedChunks + droppedTextWindows) " +
+                "sources=[\(contributions)]"
+        )
     }
 }

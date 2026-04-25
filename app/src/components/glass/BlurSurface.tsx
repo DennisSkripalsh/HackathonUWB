@@ -89,7 +89,7 @@ export function BlurSurface({
     >
       {isIOS && (
         <BlurView
-          style={[StyleSheet.absoluteFillObject, { borderRadius }]}
+          style={[StyleSheet.absoluteFill, { borderRadius }]}
           blurType={tone}
           blurAmount={intensityToAmount[intensity]}
           reducedTransparencyFallbackColor={fallback}

@@ -25,6 +25,8 @@ export type Caller = {
 
 export type ScoreSample = { t: number; score: number };
 
+const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+
 type Store = {
   state: CallState;
   warningTier: WarningTier;
@@ -157,7 +159,17 @@ export const useCall = create<Store>((set, get) => ({
       const durationSec = s.callStartedAt
         ? Math.floor((Date.now() - s.callStartedAt) / 1000)
         : 0;
+      const demoTranscript = [
+        'Hello, this is your bank calling.',
+        'We need to verify some recent activity on your account.',
+        'Could you confirm your card number for me?',
+      ];
+      const snippet = s.lastTranscriptSnippet.trim();
+      const transcript = s.demoActive
+        ? (snippet ? [snippet, ...demoTranscript] : demoTranscript)
+        : (snippet ? [snippet] : []);
       useArchive.getState().addFlaggedCall({
+        source: s.demoActive ? 'demo' : 'native',
         caller: s.caller,
         durationSec,
         tier: s.warningTier as 'soft' | 'hard',
@@ -166,11 +178,10 @@ export const useCall = create<Store>((set, get) => ({
           s.scoreTimeline.length > 0
             ? s.scoreTimeline
             : [{ t: 0, score: s.score }],
-        transcript: [
-          'Hello, this is your bank calling.',
-          'We need to verify some recent activity on your account.',
-          'Could you confirm your card number for me?',
-        ],
+        transcript: Array.from(new Set(transcript)).slice(0, 8),
+        aiTextMaxProb: s.textAiProb,
+        fraudMaxProb: s.textFraudProb,
+        finalTextPoints: s.textRiskPoints,
       });
     }
     stopSimulation();
@@ -186,9 +197,37 @@ export const useCall = create<Store>((set, get) => ({
     const elapsed = s.callStartedAt
       ? Math.floor((Date.now() - s.callStartedAt) / 1000)
       : 0;
+
+    // Demo-only text lane so RN screens can show live evidence without native events.
+    const demoTextAiProb = s.demoActive ? clamp01(0.15 + score / 110) : s.textAiProb;
+    const demoFraudProb = s.demoActive
+      ? clamp01(0.1 + score / 120 + (score >= SOFT_THRESHOLD ? 0.08 : 0))
+      : s.textFraudProb;
+    const demoRuleHits = s.demoActive
+      ? score >= HARD_THRESHOLD
+        ? ['urgent_banking_verification', 'credential_request', 'payment_pressure']
+        : score >= SOFT_THRESHOLD
+          ? ['urgent_banking_verification', 'credential_request']
+          : score >= 20
+            ? ['urgent_banking_verification']
+            : []
+      : s.textRuleHits;
+    const demoLastSnippet = s.demoActive
+      ? score >= HARD_THRESHOLD
+        ? 'Please verify your full card number so we can stop this charge.'
+        : score >= SOFT_THRESHOLD
+          ? 'We noticed unusual activity and need your account details now.'
+          : 'This is your bank, we are reviewing your account.'
+      : s.lastTranscriptSnippet;
+
     set({
       score,
       warningTier: nextTier,
+      textAiProb: demoTextAiProb,
+      textFraudProb: demoFraudProb,
+      textRiskPoints: s.demoActive ? Math.max(0, Math.round(score / 8)) : s.textRiskPoints,
+      textRuleHits: demoRuleHits,
+      lastTranscriptSnippet: demoLastSnippet,
       scoreTimeline: [...s.scoreTimeline, { t: elapsed, score }],
     });
   },

@@ -1,19 +1,8 @@
 /**
- * SettingsScreen — Demo controls + text-pipeline debug + sign out.
- *
- * Demo controls live here (not on Home) so the call-active surface stays
- * uncluttered. Text-pipeline defaults card surfaces Kenji's pipeline knobs.
- *
- * Future: notification toggles, trusted contacts, sensitivity tuning, theme.
+ * SettingsScreen - Demo controls + text-pipeline debug + sign out.
  */
 import React from 'react';
-import {
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassButton, GlassCard } from '../../components/glass';
 import { textPipelineConfig } from '../../config/textPipeline';
@@ -43,27 +32,26 @@ export function SettingsScreen() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          style={styles.body}
+          contentContainerStyle={styles.scrollBody}
           showsVerticalScrollIndicator={false}
         >
           <Text style={styles.sectionLabel}>Demo controls</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
             <Text style={styles.devCaption}>
-              Use these to rehearse the demo without a real call. Backend
-              syncing pauses while a scripted demo is running so the demo
-              path stays clean.
+              Use these to rehearse the demo without a real call. Backend syncing pauses while a
+              scripted demo is running so the demo path stays clean.
             </Text>
 
             <View style={styles.devActions}>
               <GlassButton
-                label="▶  Run full scripted demo"
+                label="Run full scripted demo"
                 variant="primary"
                 size="lg"
                 onPress={startDemoFlow}
               />
               <Text style={styles.devHint}>
-                Triggers ringing → answer → score climbs through soft warning
-                (~6s) and hard warning (~12s) automatically.
+                Triggers ringing - answer - soft warning (~6s) - hard warning (~12s).
               </Text>
             </View>
 
@@ -104,21 +92,55 @@ export function SettingsScreen() {
           </GlassCard>
 
           <Text style={styles.sectionLabel}>Text pipeline defaults</Text>
-          <GlassCard intensity="soft" padding="lg" radius="lg">
-            <Text style={styles.placeholderBody}>
-              textPipelineEnabled:{' '}
-              {String(textPipelineConfig.textPipelineEnabled)}
-              {'\n'}
-              whisperModelVariant: {textPipelineConfig.whisperModelVariant}
-              {'\n'}
-              textAiWeight: {textPipelineConfig.textAiWeight.toFixed(2)}
-              {'\n'}
-              textFraudWeight: {textPipelineConfig.textFraudWeight.toFixed(2)}
-            </Text>
-            <Text style={[styles.placeholderBody, styles.placeholderHint]}>
-              Demo-safe preset: text lane is secondary to audio scoring and
-              should indicate a possible scam only when repeated suspicious
-              windows are present.
+          <GlassCard intensity="soft" padding="xl" radius="lg">
+            <Text style={styles.placeholderTitle}>Default values</Text>
+            <SettingRow
+              label="Pipeline enabled"
+              value={String(textPipelineConfig.defaults.textPipelineEnabled)}
+            />
+            <SettingRow
+              label="Whisper model"
+              value={textPipelineConfig.defaults.whisperModelVariant}
+            />
+            <SettingRow
+              label="AI-style weight"
+              value={textPipelineConfig.defaults.textAiWeight.toFixed(2)}
+            />
+            <SettingRow
+              label="Fraud-intent weight"
+              value={textPipelineConfig.defaults.textFraudWeight.toFixed(2)}
+            />
+            <SettingRow
+              label="Max text lane contribution"
+              value={`${textPipelineConfig.defaults.maxTextLaneContributionPct.toFixed(0)}%`}
+            />
+          </GlassCard>
+
+          <GlassCard intensity="soft" padding="xl" radius="lg">
+            <Text style={styles.placeholderTitle}>Runtime values in use</Text>
+            <SettingRow
+              label="Pipeline enabled"
+              value={`${String(textPipelineConfig.textPipelineEnabled)} (${textPipelineConfig.runtimeSource.textPipelineEnabled})`}
+            />
+            <SettingRow
+              label="Whisper model"
+              value={`${textPipelineConfig.whisperModelVariant} (${textPipelineConfig.runtimeSource.whisperModelVariant})`}
+            />
+            <SettingRow
+              label="AI-style weight"
+              value={`${textPipelineConfig.textAiWeight.toFixed(2)} (${textPipelineConfig.runtimeSource.textAiWeight})`}
+            />
+            <SettingRow
+              label="Fraud-intent weight"
+              value={`${textPipelineConfig.textFraudWeight.toFixed(2)} (${textPipelineConfig.runtimeSource.textFraudWeight})`}
+            />
+            <SettingRow
+              label="Max text lane contribution"
+              value={`${textPipelineConfig.maxTextLaneContributionPct.toFixed(0)}% (${textPipelineConfig.runtimeSource.maxTextLaneContributionPct})`}
+            />
+            <Text style={styles.cautiousNote}>
+              Final demo preset: text evidence is secondary to audio scoring and should be interpreted
+              as possible-risk guidance.
             </Text>
           </GlassCard>
 
@@ -132,6 +154,17 @@ export function SettingsScreen() {
           </View>
         </ScrollView>
       </SafeAreaView>
+    </View>
+  );
+}
+
+function SettingRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.settingRow}>
+      <Text style={styles.settingLabel}>{label}</Text>
+      <Text style={styles.settingValue} numberOfLines={2} ellipsizeMode="middle">
+        {value}
+      </Text>
     </View>
   );
 }
@@ -159,10 +192,11 @@ const styles = StyleSheet.create({
     color: palette.text[2],
     marginTop: spacing.xs,
   },
-  scroll: {
+  body: { flex: 1 },
+  scrollBody: {
     paddingHorizontal: spacing.xl,
-    paddingBottom: 200,
     gap: spacing.lg,
+    paddingBottom: spacing.xxxl,
   },
   sectionLabel: {
     ...typography.micro,
@@ -181,19 +215,37 @@ const styles = StyleSheet.create({
     color: palette.text[3],
     marginTop: spacing.xs,
   },
-  devActions: {
-    gap: spacing.sm,
-  },
+  devActions: { gap: spacing.sm },
   divider: {
     height: 1,
     backgroundColor: palette.hairline,
     marginVertical: spacing.lg,
   },
-  placeholderBody: {
-    ...typography.body,
-    color: palette.text[1],
+  placeholderTitle: {
+    ...typography.heading,
+    color: palette.text[0],
+    marginBottom: spacing.md,
   },
-  placeholderHint: {
+  settingRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+    paddingVertical: spacing.xxs,
+  },
+  settingLabel: {
+    ...typography.caption,
+    color: palette.text[2],
+    flex: 1,
+  },
+  settingValue: {
+    ...typography.bodyStrong,
+    color: palette.text[1],
+    textAlign: 'right',
+    flexShrink: 1,
+    maxWidth: '58%',
+  },
+  cautiousNote: {
     ...typography.caption,
     color: palette.text[2],
     marginTop: spacing.md,

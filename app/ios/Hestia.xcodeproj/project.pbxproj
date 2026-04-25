@@ -30,6 +30,10 @@
 		C3D4E5F6A7B8C9D0E1F2011B /* TextRiskFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */; };
 		C3D4E5F6A7B8C9D0E1F2011D /* CallEvidenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */; };
 		C3D4E5F6A7B8C9D0E1F2011F /* TextPipelineRuntimeConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */; };
+		D0A1B2C3D4E5F60718293A4B /* GemmaRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A4C /* GemmaRuntime.swift */; };
+		D0A1B2C3D4E5F60718293A4D /* GemmaPromptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */; };
+		D0A1B2C3D4E5F60718293A4F /* GemmaRiskParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */; };
+		D0A1B2C3D4E5F60718293A51 /* GemmaRiskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -62,6 +66,10 @@
 		C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TextRiskFusion.swift; path = Hestia/TextRiskFusion.swift; sourceTree = "<group>"; };
 		C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallEvidenceStore.swift; path = Hestia/CallEvidenceStore.swift; sourceTree = "<group>"; };
 		C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TextPipelineRuntimeConfig.swift; path = Hestia/TextPipelineRuntimeConfig.swift; sourceTree = "<group>"; };
+		D0A1B2C3D4E5F60718293A4C /* GemmaRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRuntime.swift; path = Hestia/GemmaRuntime.swift; sourceTree = "<group>"; };
+		D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaPromptBuilder.swift; path = Hestia/GemmaPromptBuilder.swift; sourceTree = "<group>"; };
+		D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskParser.swift; path = Hestia/GemmaRiskParser.swift; sourceTree = "<group>"; };
+		D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskEngine.swift; path = Hestia/GemmaRiskEngine.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,6 +93,10 @@
 				A1B2C3D4E5F6A7B8C9D0E1F5 /* CallManager.swift */,
 				C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F7 /* CallSession.swift */,
+				D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */,
+				D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */,
+				D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */,
+				D0A1B2C3D4E5F60718293A4C /* GemmaRuntime.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F6 /* Hestia-Bridging-Header.h */,
 				A1B2C3D4E5F6A7B8C9D0E1F9 /* NativeBridge.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1FB /* NativeBridge.m */,
@@ -174,6 +186,9 @@
 			dependencies = (
 			);
 			name = Hestia;
+			packageProductDependencies = (
+				D0B1C2D3E4F5061728394A5B /* LlamaSwift */,
+			);
 			productName = Hestia;
 			productReference = 13B07F961A680F5B00A75B9A /* Hestia.app */;
 			productType = "com.apple.product-type.application";
@@ -200,6 +215,9 @@
 				Base,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
+			packageReferences = (
+				D0B1C2D3E4F5061728394A5A /* XCRemoteSwiftPackageReference "llama.swift" */,
+			);
 			productRefGroup = 83CBBA001A601CBA00E9B192 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -309,6 +327,10 @@
 				A1B2C3D4E5F6A7B8C9D0E1F4 /* CallManager.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F2011D /* CallEvidenceStore.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F6 /* CallSession.swift in Sources */,
+				D0A1B2C3D4E5F60718293A4D /* GemmaPromptBuilder.swift in Sources */,
+				D0A1B2C3D4E5F60718293A51 /* GemmaRiskEngine.swift in Sources */,
+				D0A1B2C3D4E5F60718293A4F /* GemmaRiskParser.swift in Sources */,
+				D0A1B2C3D4E5F60718293A4B /* GemmaRuntime.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F8 /* NativeBridge.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1FA /* NativeBridge.m in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1FC /* NotificationManager.swift in Sources */,
@@ -325,6 +347,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+
+/* Begin XCRemoteSwiftPackageReference section */
+		D0B1C2D3E4F5061728394A5A /* XCRemoteSwiftPackageReference "llama.swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mattt/llama.swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		D0B1C2D3E4F5061728394A5B /* LlamaSwift */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D0B1C2D3E4F5061728394A5A /* XCRemoteSwiftPackageReference "llama.swift" */;
+			productName = LlamaSwift;
+		};
+/* End XCSwiftPackageProductDependency section */
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
