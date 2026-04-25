@@ -30,6 +30,8 @@ import {
   subscribeToCallSession,
   subscribeToSignalingIssue,
 } from '../services/callService';
+import { joinInviteInbox } from '../services/signalingService';
+import { isNativeCallBridgeAvailable } from '../bridge/nativeCallBridge';
 import {
   CallState as TheirCallState,
   type CallSessionSnapshot,
@@ -155,9 +157,41 @@ export function useCallBridge(): {
       trigger();
     });
 
+    // ── Android (and any platform without the native CallKit/WebRTC
+    //    bridge) receive fallback ──
+    // Their callService also subscribes to the inbox and tries to call
+    // nativeReportIncomingCall, which throws on Android. We attach a
+    // parallel listener here that drops the invite straight into our
+    // local zustand store so IncomingCallScreen can pop up regardless,
+    // letting the receive UI be rehearsed end-to-end on Android dev.
+    let inboxFallbackUnsub: (() => void) | null = null;
+    if (!isNativeCallBridgeAvailable()) {
+      void joinInviteInbox(handle, invite => {
+        // Avoid double-firing if a real call session is already active.
+        const cur = useCall.getState();
+        if (cur.state !== 'idle') return;
+        useCall.getState().ring({
+          handle: invite.callerId,
+          displayName: invite.callerId,
+          number: invite.callerId,
+        });
+      })
+        .then(unsub => {
+          inboxFallbackUnsub = unsub;
+        })
+        .catch(e => {
+          // Surface as a signaling issue so the user can see why receive
+          // isn't working in dev (e.g., bad Supabase env).
+          issueRef.current =
+            e?.userMessage ?? e?.message ?? 'Inbox subscribe failed.';
+          trigger();
+        });
+    }
+
     return () => {
       unsubSession();
       unsubIssue();
+      inboxFallbackUnsub?.();
       stopCallService();
     };
   }, [handle, trigger]);
