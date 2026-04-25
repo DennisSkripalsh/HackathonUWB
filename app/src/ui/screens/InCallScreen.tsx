@@ -1,15 +1,5 @@
 /**
- * InCallScreen — the demo's hero surface.
- *
- * Layout (top -> bottom):
- *   - Caller header (name, number, elapsed + score)
- *   - BIG GLASS CIRCLE with soundwave inside.
- *     Color shifts blue -> amber -> red driven by warningTier.
- *   - Action grid (mute, keypad, speaker, etc.)
- *   - End call (red).
- *
- * Soft warning slides in from the top as a banner.
- * Hard warning takes over with a centered modal.
+ * InCallScreen - the demo's hero surface.
  */
 import React, { useEffect, useState } from 'react';
 import {
@@ -17,6 +7,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,22 +15,29 @@ import { GlassCircle } from '../../components/glass';
 import { Soundwave } from '../../components';
 import { Icon, type IconName } from '../../components/Icon';
 import { HardWarning, SoftWarning } from '../../components/warnings';
-import { callActions, useCall } from '../../state';
 import {
-  elevation,
-  palette,
-  radii,
-  spacing,
-  typography,
-} from '../../theme';
+  getTextRiskBand,
+  textPipelineConfig,
+  toRiskPercent,
+} from '../../config/textPipeline';
+import { callActions, useCall } from '../../state';
+import { elevation, palette, radii, spacing, typography } from '../../theme';
 
 const CIRCLE_SIZE = 280;
+const MIN_CIRCLE_SIZE = 220;
+const MAX_RULE_CHIPS = 4;
 
 export function InCallScreen() {
+  const { width } = useWindowDimensions();
   const caller = useCall(s => s.caller);
   const warningTier = useCall(s => s.warningTier);
   const callStartedAt = useCall(s => s.callStartedAt);
   const score = useCall(s => s.score);
+  const textAiProb = useCall(s => s.textAiProb);
+  const textFraudProb = useCall(s => s.textFraudProb);
+  const textRuleHits = useCall(s => s.textRuleHits);
+  const textRiskPoints = useCall(s => s.textRiskPoints);
+  const lastTranscriptSnippet = useCall(s => s.lastTranscriptSnippet);
   const end = () => {
     void callActions.end();
   };
@@ -72,23 +70,51 @@ export function InCallScreen() {
 
   const tierLabel =
     warningTier === 'hard'
-      ? 'AI DETECTED'
+      ? 'Possible scam indicators (high)'
       : warningTier === 'soft'
-        ? 'AI SUSPECTED'
-        : 'CLEAR';
+        ? 'Possible scam indicators (elevated)'
+        : 'No strong scam indicators';
+  const horizontalPadding = width < 360 ? spacing.lg : spacing.xl;
+  const compactLayout = width < 390;
+  const circleSize = Math.min(
+    CIRCLE_SIZE,
+    Math.max(MIN_CIRCLE_SIZE, width - horizontalPadding * 2 - spacing.lg),
+  );
+  const waveformWidth = Math.max(136, circleSize - 88);
+  const aiPct = toRiskPercent(textAiProb);
+  const fraudPct = toRiskPercent(textFraudProb);
+  const riskBand = getTextRiskBand(Math.max(textAiProb, textFraudProb));
+  const hasSnippet = lastTranscriptSnippet.trim().length > 0;
+  const hasMeaningfulTextSignal =
+    textRiskPoints >= 2 ||
+    textAiProb >= textPipelineConfig.ui.minVisibleTextRiskProb ||
+    textFraudProb >= textPipelineConfig.ui.minVisibleTextRiskProb ||
+    hasSnippet;
+  const shownRuleHits = textRuleHits
+    .map(chip => chip.trim())
+    .filter(chip => chip.length > 0)
+    .slice(0, compactLayout ? 2 : MAX_RULE_CHIPS);
+  const riskSummary =
+    riskBand === 'high'
+      ? 'Text indicators: high (supporting signal)'
+      : riskBand === 'elevated'
+        ? 'Text indicators: elevated (supporting signal)'
+        : 'Text indicators: low (supporting signal)';
 
   return (
     <View style={styles.bg}>
       <StatusBar barStyle="dark-content" backgroundColor={palette.surface[0]} />
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.safe, { paddingHorizontal: horizontalPadding }]}
+        edges={['top', 'bottom']}
+      >
         <SoftWarning
           visible={warningTier === 'soft' && !softDismissed}
           onDismiss={() => setSoftDismissed(true)}
         />
 
-        {/* Caller header */}
         <View style={styles.header}>
-          <Text style={styles.eyebrow}>On a call \u00B7 screened by Hestia</Text>
+          <Text style={styles.eyebrow}>On a call - screened by Hestia</Text>
           <Text style={styles.callerName}>
             {caller?.displayName ?? 'Unknown caller'}
           </Text>
@@ -96,21 +122,61 @@ export function InCallScreen() {
           <View style={styles.metaRow}>
             <View style={[styles.dot, { backgroundColor: tierGlow }]} />
             <Text style={styles.elapsed}>{elapsed}</Text>
-            <Text style={styles.scoreLabel}>\u00B7 score {score}</Text>
+            <Text style={styles.scoreLabel}>- score {score}</Text>
+          </View>
+          <View style={styles.textRiskWrap}>
+            <Text style={styles.snippetLabel}>Live text risk</Text>
+            <Text style={styles.textRiskLine}>{riskSummary}</Text>
+            <Text style={styles.textRiskLine}>
+              AI-style {aiPct}% - fraud-intent {fraudPct}% - text points +{textRiskPoints}
+            </Text>
+            <Text style={styles.textRiskHint}>
+              Indicators are cautionary only and may include false positives.
+            </Text>
+            {hasMeaningfulTextSignal ? (
+              <>
+                <Text style={styles.snippetLabel}>Latest transcript snippet</Text>
+                <Text
+                  style={styles.snippetText}
+                  numberOfLines={compactLayout ? 2 : 3}
+                  ellipsizeMode="tail"
+                >
+                  {hasSnippet
+                    ? `"${lastTranscriptSnippet.trim()}"`
+                    : 'Listening for speech evidence...'}
+                </Text>
+                {shownRuleHits.length > 0 ? (
+                  <View style={styles.ruleChipRow}>
+                    {shownRuleHits.map(chip => (
+                      <View key={chip} style={styles.ruleChip}>
+                        <Text
+                          style={styles.ruleChipText}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {chip.replace(/_/g, ' ')}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <Text style={styles.snippetText}>Listening for speech evidence...</Text>
+            )}
           </View>
         </View>
 
-        {/* The hero -- big breathing glass circle with the soundwave inside */}
         <View style={styles.demoWrap}>
-          <GlassCircle size={CIRCLE_SIZE} glowColor={tierGlow}>
-            <View style={styles.circleInner}>
+          <GlassCircle size={circleSize} glowColor={tierGlow}>
+            <View style={[styles.circleInner, { width: circleSize, height: circleSize }]}>
               <Text style={[styles.tierBadge, { color: tierGlow }]}>
                 {tierLabel}
               </Text>
               <Soundwave
                 tier={warningTier}
                 height={110}
-                width={CIRCLE_SIZE - 80}
+                width={waveformWidth}
                 barCount={20}
               />
               <Text style={styles.scoreReadout}>{score}</Text>
@@ -119,7 +185,6 @@ export function InCallScreen() {
           </GlassCircle>
         </View>
 
-        {/* Action grid */}
         <View style={styles.grid}>
           <ActionTile icon="mic-off" label="Mute" />
           <ActionTile icon="keypad" label="Keypad" />
@@ -129,7 +194,6 @@ export function InCallScreen() {
           <ActionTile icon="person" label="Contacts" disabled />
         </View>
 
-        {/* End call */}
         <Pressable
           onPress={end}
           style={({ pressed }) => [
@@ -181,7 +245,7 @@ function ActionTile({
 
 const styles = StyleSheet.create({
   bg: { flex: 1, backgroundColor: palette.surface[0] },
-  safe: { flex: 1, paddingHorizontal: spacing.xl },
+  safe: { flex: 1 },
   header: {
     alignItems: 'center',
     paddingTop: spacing.xl,
@@ -224,6 +288,54 @@ const styles = StyleSheet.create({
     marginLeft: spacing.xs,
     fontVariant: ['tabular-nums'],
   },
+  textRiskWrap: {
+    marginTop: spacing.sm,
+    alignItems: 'center',
+    gap: 2,
+    width: '100%',
+  },
+  textRiskLine: {
+    ...typography.caption,
+    color: palette.text[1],
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  textRiskHint: {
+    ...typography.micro,
+    color: palette.text[2],
+    textAlign: 'center',
+    maxWidth: 360,
+  },
+  snippetLabel: {
+    ...typography.micro,
+    color: palette.text[2],
+    marginTop: spacing.xs,
+  },
+  snippetText: {
+    ...typography.caption,
+    color: palette.text[1],
+    textAlign: 'center',
+    maxWidth: 360,
+  },
+  ruleChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  ruleChip: {
+    borderWidth: 1,
+    borderColor: palette.hairline,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    backgroundColor: palette.surface[1],
+    maxWidth: '92%',
+  },
+  ruleChipText: {
+    ...typography.micro,
+    color: palette.text[1],
+  },
   demoWrap: {
     flex: 1,
     alignItems: 'center',
@@ -232,8 +344,6 @@ const styles = StyleSheet.create({
   circleInner: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: CIRCLE_SIZE,
-    height: CIRCLE_SIZE,
     paddingHorizontal: spacing.xl,
   },
   tierBadge: {

@@ -161,7 +161,7 @@ export function GlassCircle({
           {/* iOS gets the real BlurView on top of the fill */}
           {isIOS && (
             <BlurView
-              style={[StyleSheet.absoluteFillObject, { borderRadius: halfSize }]}
+              style={[StyleSheet.absoluteFill, { borderRadius: halfSize }]}
               blurType="light"
               blurAmount={50}
               reducedTransparencyFallbackColor={fillColor}

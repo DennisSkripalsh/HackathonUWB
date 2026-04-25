@@ -49,6 +49,19 @@ import { useArchive } from './archive';
 import { useCall, type CallState as OurCallState, type WarningTier } from './call';
 import { useSession } from './session';
 
+const MAX_EVIDENCE_SEGMENTS = 12;
+
+function toDisplayRuleHits(ruleHits: string[]): string[] {
+  return Array.from(
+    new Set(
+      ruleHits
+        .map((rule) => rule.trim())
+        .filter((rule) => rule.length > 0)
+        .map((rule) => rule.replace(/_/g, ' ')),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+}
+
 function mapState(theirs: TheirCallState): OurCallState {
   switch (theirs) {
     case TheirCallState.Incoming:
@@ -153,6 +166,16 @@ export function useCallBridge(): {
             peakScore: last.analysisScore,
             timeline: [{ t: 0, score: last.analysisScore }],
             transcript,
+            transcriptSegments:
+              evidence?.segments
+                ?.filter((segment) => segment.text.trim().length > 0)
+                .slice(0, MAX_EVIDENCE_SEGMENTS)
+                .map((segment) => ({
+                  startMs: segment.startMs,
+                  endMs: segment.endMs,
+                  text: segment.text.trim(),
+                  asrConfidence: segment.asrConfidence,
+                })) ?? [],
             textRiskEvents: evidence?.textRiskEvents ?? [],
             aiTextMaxProb: evidence?.aiTextMaxProb ?? last.textAiProb,
             fraudMaxProb: evidence?.fraudMaxProb ?? last.textFraudProb,
@@ -160,6 +183,24 @@ export function useCallBridge(): {
           });
         }
       }
+
+      const liveEvidence = snap.callId
+        ? evidenceByCallIdRef.current.get(snap.callId)
+        : undefined;
+      const evidenceRuleHits = (liveEvidence?.textRiskEvents ?? []).flatMap(
+        event => event.ruleHits,
+      );
+      const liveRuleHits = toDisplayRuleHits(
+        evidenceRuleHits.length > 0
+          ? evidenceRuleHits
+          : snap.textRuleHits,
+      );
+      const evidenceSnippet =
+        liveEvidence?.segments
+          ?.slice()
+          .reverse()
+          .find((segment) => segment.text.trim().length > 0)
+          ?.text.trim() ?? '';
 
       useCall.setState({
         state: mapState(snap.state),
@@ -177,11 +218,14 @@ export function useCallBridge(): {
           : null,
         score: snap.analysisScore,
         callStartedAt: snap.startedAt,
-        textAiProb: snap.textAiProb,
-        textFraudProb: snap.textFraudProb,
-        textRiskPoints: snap.textRiskPoints,
-        lastTranscriptSnippet: snap.lastTranscriptSnippet,
-        textRuleHits: snap.textRuleHits,
+        textAiProb: Math.max(snap.textAiProb, liveEvidence?.aiTextMaxProb ?? 0),
+        textFraudProb: Math.max(snap.textFraudProb, liveEvidence?.fraudMaxProb ?? 0),
+        textRiskPoints: Math.max(
+          snap.textRiskPoints,
+          liveEvidence?.finalTextPoints ?? snap.textRiskPoints,
+        ),
+        lastTranscriptSnippet: evidenceSnippet || snap.lastTranscriptSnippet,
+        textRuleHits: liveRuleHits,
       });
     });
 
@@ -200,6 +244,7 @@ export function useCallBridge(): {
       evidenceByCallIdRef.current.set(evidence.callId, evidence);
       useArchive.getState().upsertEvidence(evidence.callId, evidence);
     });
+    const evidenceByCallId = evidenceByCallIdRef.current;
 
     // ── Android (and any platform without the native CallKit/WebRTC
     //    bridge) receive fallback ──

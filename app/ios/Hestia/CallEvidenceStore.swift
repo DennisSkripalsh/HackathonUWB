@@ -3,6 +3,7 @@ import Foundation
 
 public final class CallEvidenceStore {
     public static let shared = CallEvidenceStore()
+    public static let evidenceSchemaVersion = 2
 
     private struct TranscriptSegmentEvidence: Sendable {
         let startMs: UInt64
@@ -17,6 +18,10 @@ public final class CallEvidenceStore {
         let aiTextProb: Double
         let fraudProb: Double
         let ruleHits: [String]
+        let reasonText: String
+        let modelConfidence: Double
+        let modelId: String
+        let modelLatencyMs: UInt64
         let awardedPoints: Int
     }
 
@@ -26,6 +31,8 @@ public final class CallEvidenceStore {
         var textRiskEvents: [TextRiskEventEvidence] = []
         var aiTextMaxProb: Double = 0
         var fraudMaxProb: Double = 0
+        var modelId: String = ""
+        var modelLatencyMsP95Hint: UInt64 = 0
         var finalTextPoints: Int = 0
         var segmentHashes = Set<String>()
         var eventHashes = Set<String>()
@@ -54,6 +61,10 @@ public final class CallEvidenceStore {
         tokenCount: Int,
         aiTextProb: Double,
         fraudProb: Double,
+        modelConfidence: Double,
+        modelId: String,
+        modelLatencyMs: UInt64,
+        reasonText: String,
         textRiskPoints: Int,
         ruleHits: [String],
         awardedDelta: Int
@@ -61,24 +72,39 @@ public final class CallEvidenceStore {
         guard !callId.isEmpty else { return }
         queue.sync {
             var state = calls[callId] ?? CallEvidenceState(callId: callId)
-            state.aiTextMaxProb = max(state.aiTextMaxProb, aiTextProb)
-            state.fraudMaxProb = max(state.fraudMaxProb, fraudProb)
+            let clampedAiProb = max(0, min(1, aiTextProb))
+            let clampedFraudProb = max(0, min(1, fraudProb))
+            let clampedModelConfidence = max(0, min(1, modelConfidence))
+            let normalizedAsrConfidence = max(0, min(1, asrConfidence))
+            let normalizedTokenCount = max(0, tokenCount)
+            let normalizedAwardedDelta = max(0, awardedDelta)
+            let normalizedReasonText = reasonText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedModelId = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            state.aiTextMaxProb = max(state.aiTextMaxProb, clampedAiProb)
+            state.fraudMaxProb = max(state.fraudMaxProb, clampedFraudProb)
             state.finalTextPoints = max(state.finalTextPoints, textRiskPoints)
+            if !normalizedModelId.isEmpty {
+                state.modelId = normalizedModelId
+            }
+            state.modelLatencyMsP95Hint = max(state.modelLatencyMsP95Hint, modelLatencyMs)
 
             let normalizedSnippet = snippetText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !normalizedSnippet.isEmpty,
                let startMs = snippetStartMs,
                let endMs = snippetEndMs {
+                let normalizedStartMs = startMs
+                let normalizedEndMs = max(endMs, startMs)
                 let snippetHash = stableHash("\(startMs)|\(endMs)|\(normalizedSnippet)")
                 if !state.segmentHashes.contains(snippetHash) {
                     state.segmentHashes.insert(snippetHash)
                     state.segments.append(
                         TranscriptSegmentEvidence(
-                            startMs: startMs,
-                            endMs: endMs,
+                            startMs: normalizedStartMs,
+                            endMs: normalizedEndMs,
                             text: normalizedSnippet,
-                            asrConfidence: asrConfidence,
-                            tokenCount: tokenCount
+                            asrConfidence: normalizedAsrConfidence,
+                            tokenCount: normalizedTokenCount
                         )
                     )
                     if state.segments.count > maxSegments {
@@ -88,17 +114,21 @@ public final class CallEvidenceStore {
             }
 
             if let endMs = snippetEndMs {
-                let normalizedHits = ruleHits.sorted()
-                let eventHash = stableHash("\(endMs)|\(awardedDelta)|\(normalizedHits.joined(separator: ","))")
+                let normalizedHits = Array(Set(ruleHits)).sorted()
+                let eventHash = stableHash("\(endMs)|\(normalizedAwardedDelta)|\(normalizedHits.joined(separator: ","))|\(normalizedModelId)")
                 if !state.eventHashes.contains(eventHash) {
                     state.eventHashes.insert(eventHash)
                     state.textRiskEvents.append(
                         TextRiskEventEvidence(
                             timestampMs: endMs,
-                            aiTextProb: aiTextProb,
-                            fraudProb: fraudProb,
+                            aiTextProb: clampedAiProb,
+                            fraudProb: clampedFraudProb,
                             ruleHits: normalizedHits,
-                            awardedPoints: awardedDelta
+                            reasonText: normalizedReasonText,
+                            modelConfidence: clampedModelConfidence,
+                            modelId: normalizedModelId,
+                            modelLatencyMs: modelLatencyMs,
+                            awardedPoints: normalizedAwardedDelta
                         )
                     )
                     if state.textRiskEvents.count > maxEvents {
@@ -134,17 +164,24 @@ public final class CallEvidenceStore {
                     "aiTextProb": event.aiTextProb,
                     "fraudProb": event.fraudProb,
                     "ruleHits": event.ruleHits,
+                    "reasonText": event.reasonText,
+                    "confidence": event.modelConfidence,
+                    "modelId": event.modelId,
+                    "modelLatencyMs": event.modelLatencyMs,
                     "awardedPoints": event.awardedPoints,
                 ] as [String: Any]
             }
 
             return [
+                "schemaVersion": Self.evidenceSchemaVersion,
                 "callId": state.callId,
                 "endedAtMs": endedAtMs,
                 "segments": segments,
                 "textRiskEvents": events,
                 "aiTextMaxProb": state.aiTextMaxProb,
                 "fraudMaxProb": state.fraudMaxProb,
+                "textModelId": state.modelId,
+                "textModelLatencyMsP95Hint": state.modelLatencyMsP95Hint,
                 "finalTextPoints": state.finalTextPoints,
             ]
         }

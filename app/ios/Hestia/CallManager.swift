@@ -38,6 +38,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     /// Deferred cleanup prevents terminal snapshots from lingering between call cycles.
     private var terminalResetWorkItem: DispatchWorkItem?
     private let evidenceStore = CallEvidenceStore.shared
+    private var emittedEvidenceCallIds = Set<String>()
 
     private override init() {
         let configuration = CXProviderConfiguration(localizedName: "VoIP")
@@ -95,6 +96,10 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         textAiProb: Double = 0,
         textFraudProb: Double = 0,
         textRiskPoints: Int = 0,
+        textModelConfidence: Double = 0,
+        textModelId: String = "",
+        textModelLatencyMs: UInt64 = 0,
+        textReasonText: String = "",
         snippetStartMs: UInt64? = nil,
         snippetEndMs: UInt64? = nil,
         asrConfidence: Double = 0,
@@ -102,6 +107,11 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         ruleHits: [String] = [],
         awardedTextDelta: Int = 0
     ) {
+        // Analyzer callbacks can arrive slightly after end/fail teardown.
+        // Ignore late updates so terminal evidence does not get recreated post-emit.
+        guard !session.callId.isEmpty else { return }
+        guard session.state != .ended && session.state != .failed else { return }
+
         let previousAlertTriggered = session.alertTriggered
         var next = session
         next.analysisScore = max(0, score)
@@ -114,21 +124,23 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.textRiskPoints = max(0, textRiskPoints)
         next.textRuleHits = ruleHits
         apply(next)
-        if !next.callId.isEmpty {
-            evidenceStore.recordAnalysisUpdate(
-                callId: next.callId,
-                snippetText: lastTranscriptSnippet,
-                snippetStartMs: snippetStartMs,
-                snippetEndMs: snippetEndMs,
-                asrConfidence: asrConfidence,
-                tokenCount: tokenCount,
-                aiTextProb: next.textAiProb,
-                fraudProb: next.textFraudProb,
-                textRiskPoints: next.textRiskPoints,
-                ruleHits: ruleHits,
-                awardedDelta: awardedTextDelta
-            )
-        }
+        evidenceStore.recordAnalysisUpdate(
+            callId: next.callId,
+            snippetText: lastTranscriptSnippet,
+            snippetStartMs: snippetStartMs,
+            snippetEndMs: snippetEndMs,
+            asrConfidence: asrConfidence,
+            tokenCount: tokenCount,
+            aiTextProb: next.textAiProb,
+            fraudProb: next.textFraudProb,
+            modelConfidence: textModelConfidence,
+            modelId: textModelId,
+            modelLatencyMs: textModelLatencyMs,
+            reasonText: textReasonText,
+            textRiskPoints: next.textRiskPoints,
+            ruleHits: ruleHits,
+            awardedDelta: awardedTextDelta
+        )
         if !previousAlertTriggered && alertTriggered && !next.callId.isEmpty {
             let peerLabel = next.peerId.isEmpty ? "unknown peer" : next.peerId
             NotificationManager.shared.notifyThresholdCrossedIfNeeded(
@@ -165,6 +177,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.textRiskPoints = 0
         next.textRuleHits = []
         apply(next)
+        emittedEvidenceCallIds.remove(next.callId)
         evidenceStore.beginCall(callId: next.callId)
 
         let update = CXCallUpdate()
@@ -207,6 +220,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.textRiskPoints = 0
         next.textRuleHits = []
         apply(next)
+        emittedEvidenceCallIds.remove(next.callId)
         evidenceStore.beginCall(callId: next.callId)
 
         let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
@@ -271,6 +285,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         tearDownMediaShellForCallEnd()
         NotificationManager.shared.resetForCallEnd()
         activeCallUUID = nil
+        emittedEvidenceCallIds.removeAll(keepingCapacity: true)
         apply(CallSessionSnapshot.idle)
     }
 
@@ -408,6 +423,10 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
                 textAiProb: update.textAiProb,
                 textFraudProb: update.textFraudProb,
                 textRiskPoints: update.textRiskPoints,
+                textModelConfidence: update.textModelConfidence,
+                textModelId: update.textModelId,
+                textModelLatencyMs: update.textModelLatencyMs,
+                textReasonText: update.textReasonText,
                 snippetStartMs: update.lastSnippetStartMs,
                 snippetEndMs: update.lastSnippetEndMs,
                 asrConfidence: update.lastAsrConfidence,
@@ -420,6 +439,16 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     public func consumeEvidencePayloadForCallEnd(callId: String, endedAtMs: UInt64) -> [String: Any]? {
         evidenceStore.consumeEvidencePayload(callId: callId, endedAtMs: endedAtMs)
+    }
+
+    /// Guarantees one evidence emission per terminal call, independent of bridge lifecycle.
+    public func markEvidenceReadyEmitted(callId: String) -> Bool {
+        guard !callId.isEmpty else { return false }
+        if emittedEvidenceCallIds.contains(callId) {
+            return false
+        }
+        emittedEvidenceCallIds.insert(callId)
+        return true
     }
 
     // MARK: - Internals
@@ -541,6 +570,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     private func scheduleTerminalReset(forCallId callId: String) {
         guard !callId.isEmpty else {
             NotificationManager.shared.resetForCallEnd()
+            emittedEvidenceCallIds.removeAll(keepingCapacity: true)
             apply(CallSessionSnapshot.idle)
             return
         }
@@ -550,6 +580,9 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             guard (self.session.state == .ended || self.session.state == .failed) else { return }
             guard self.session.callId == callId else { return }
             NotificationManager.shared.resetForCallEnd()
+            // Reset the once-only fence only after this terminal call has been
+            // fully drained to idle; this avoids duplicate emits while ended/failed.
+            self.emittedEvidenceCallIds.remove(callId)
             self.apply(CallSessionSnapshot.idle)
         }
         terminalResetWorkItem = workItem

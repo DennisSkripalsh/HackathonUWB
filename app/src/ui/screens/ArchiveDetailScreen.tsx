@@ -1,5 +1,5 @@
 /**
- * ArchiveDetailScreen — drill-down for a single flagged call (light theme).
+ * ArchiveDetailScreen - drill-down for a single flagged call (light theme).
  */
 import React from 'react';
 import {
@@ -8,6 +8,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,19 +16,16 @@ import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { GlassCard } from '../../components/glass';
 import { Avatar } from '../../components/Avatar';
 import { Icon } from '../../components/Icon';
+import { getTextRiskBand, toRiskPercent } from '../../config/textPipeline';
 import { useArchive } from '../../state';
-import {
-  palette,
-  radii,
-  spacing,
-  typography,
-} from '../../theme';
+import { palette, radii, spacing, typography } from '../../theme';
 import type { RootStackParamList } from '../../navigation/types';
 import type { ScoreSample } from '../../state';
 
 type DetailRoute = RouteProp<RootStackParamList, 'ArchiveDetail'>;
 
 export function ArchiveDetailScreen() {
+  const { width } = useWindowDimensions();
   const navigation = useNavigation();
   const route = useRoute<DetailRoute>();
   const call = useArchive(s => s.getById(route.params.id));
@@ -43,14 +41,30 @@ export function ArchiveDetailScreen() {
   }
 
   const tierColor = call.tier === 'hard' ? palette.warn.hard : palette.warn.soft;
-  const tierLabel = call.tier === 'hard' ? 'Possible scam' : 'Caution';
+  const tierLabel =
+    call.tier === 'hard'
+      ? 'Possible scam indicators (high)'
+      : 'Possible scam indicators (moderate)';
   const mm = String(Math.floor(call.durationSec / 60)).padStart(2, '0');
   const ss = String(call.durationSec % 60).padStart(2, '0');
-  const aiRiskPct = Math.round((call.aiTextMaxProb ?? 0) * 100);
-  const fraudRiskPct = Math.round((call.fraudMaxProb ?? 0) * 100);
+  const aiRiskPct = toRiskPercent(call.aiTextMaxProb ?? 0);
+  const fraudRiskPct = toRiskPercent(call.fraudMaxProb ?? 0);
+  const textRiskBand = getTextRiskBand(
+    Math.max(call.aiTextMaxProb ?? 0, call.fraudMaxProb ?? 0),
+  );
   const mergedRuleHits = Array.from(
     new Set((call.textRiskEvents ?? []).flatMap((event) => event.ruleHits)),
   );
+  const hasRuleHits = mergedRuleHits.length > 0;
+  const transcriptSegments =
+    call.transcriptSegments && call.transcriptSegments.length > 0
+      ? call.transcriptSegments
+      : call.transcript.map((text, index) => ({
+          startMs: index * 3000,
+          endMs: index * 3000 + 2500,
+          text,
+          asrConfidence: 0,
+        }));
 
   return (
     <View style={styles.bg}>
@@ -69,7 +83,10 @@ export function ArchiveDetailScreen() {
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingHorizontal: width < 360 ? spacing.md : spacing.lg },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <GlassCard intensity="medium" padding="xl" radius="lg">
@@ -80,10 +97,14 @@ export function ArchiveDetailScreen() {
                 borderColor={tierColor}
               />
               <View style={styles.heroText}>
-                <Text style={styles.callerName}>{call.caller.displayName}</Text>
-                <Text style={styles.callerNumber}>{call.caller.number}</Text>
+                <Text style={styles.callerName} numberOfLines={2}>
+                  {call.caller.displayName}
+                </Text>
+                <Text style={styles.callerNumber} numberOfLines={1}>
+                  {call.caller.number}
+                </Text>
                 <Text style={styles.meta}>
-                  {call.date} \u00B7 {mm}:{ss}
+                  {call.date} - {mm}:{ss}
                 </Text>
               </View>
             </View>
@@ -110,11 +131,19 @@ export function ArchiveDetailScreen() {
 
           <Text style={styles.sectionLabel}>Transcript snippets</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
-            {call.transcript.length > 0 ? (
-              call.transcript.map((line, i) => (
-                <View key={i} style={styles.transcriptRow}>
+            {transcriptSegments.length > 0 ? (
+              transcriptSegments.map((segment, i) => (
+                <View key={`${segment.startMs}-${i}`} style={styles.transcriptRow}>
                   <Text style={styles.transcriptIndex}>{i + 1}</Text>
-                  <Text style={styles.transcriptText}>{line}</Text>
+                  <View style={styles.transcriptBody}>
+                    <Text style={styles.transcriptText}>{segment.text}</Text>
+                    <Text style={styles.transcriptMeta}>
+                      t+{Math.max(0, Math.floor(segment.startMs / 1000))}s
+                      {segment.asrConfidence > 0
+                        ? ` - confidence ${Math.round(segment.asrConfidence * 100)}%`
+                        : ''}
+                    </Text>
+                  </View>
                 </View>
               ))
             ) : (
@@ -125,27 +154,47 @@ export function ArchiveDetailScreen() {
           <Text style={styles.sectionLabel}>Text risk evidence</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
             <View style={styles.riskRow}>
-              <RiskStat label="AI Risk" value={`${aiRiskPct}%`} color={aiRiskPct > 50 ? tierColor : palette.text[1]} />
+              <RiskStat
+                label="AI Risk"
+                value={`${aiRiskPct}%`}
+                color={aiRiskPct > 50 ? tierColor : palette.text[1]}
+              />
               <View style={styles.riskDivider} />
-              <RiskStat label="Fraud Risk" value={`${fraudRiskPct}%`} color={fraudRiskPct > 50 ? tierColor : palette.text[1]} />
+              <RiskStat
+                label="Fraud Risk"
+                value={`${fraudRiskPct}%`}
+                color={fraudRiskPct > 50 ? tierColor : palette.text[1]}
+              />
               <View style={styles.riskDivider} />
-              <RiskStat label="Points" value={String(call.finalTextPoints ?? 0)} color={palette.text[0]} />
+              <RiskStat
+                label="Points"
+                value={String(call.finalTextPoints ?? 0)}
+                color={palette.text[0]}
+              />
             </View>
-            {mergedRuleHits.length > 0 && (
+            <Text style={styles.cautiousCopy}>
+              Text risk band: {textRiskBand}. This evidence suggests possible scam behavior.
+              Treat as cautionary signal and confirm through trusted channels.
+            </Text>
+            {hasRuleHits ? (
               <View style={styles.chipWrap}>
-                {mergedRuleHits.map(chip => (
+                {mergedRuleHits.slice(0, width < 390 ? 3 : 6).map(chip => (
                   <View key={chip} style={styles.ruleChip}>
-                    <Text style={styles.ruleChipText}>{chip}</Text>
+                    <Text style={styles.ruleChipText} numberOfLines={1} ellipsizeMode="tail">
+                      {chip.replace(/_/g, ' ')}
+                    </Text>
                   </View>
                 ))}
               </View>
+            ) : (
+              <Text style={styles.emptyRules}>No deterministic text-rule hits captured.</Text>
             )}
             {(call.textRiskEvents ?? []).slice(0, 6).map((event, i) => (
               <View key={`${event.timestampMs}-${i}`} style={styles.flagRow}>
                 <View style={[styles.flagDot, { backgroundColor: tierColor }]} />
                 <Text style={styles.flagName}>
-                  t+{Math.max(0, Math.floor(event.timestampMs / 1000))}s \u00B7 ai{' '}
-                  {Math.round(event.aiTextProb * 100)}% \u00B7 fraud{' '}
+                  t+{Math.max(0, Math.floor(event.timestampMs / 1000))}s - ai{' '}
+                  {Math.round(event.aiTextProb * 100)}% - fraud{' '}
                   {Math.round(event.fraudProb * 100)}%
                 </Text>
                 <Text style={[styles.flagWeight, { color: tierColor }]}>
@@ -236,7 +285,7 @@ const styles = StyleSheet.create({
     color: palette.text[0],
   },
   scroll: {
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingBottom: spacing.xxxl,
     gap: spacing.lg,
   },
@@ -264,6 +313,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    rowGap: spacing.xs,
     marginTop: spacing.lg,
     paddingTop: spacing.md,
     borderTopWidth: 1,
@@ -283,6 +334,8 @@ const styles = StyleSheet.create({
   peakLabel: {
     ...typography.caption,
     color: palette.text[2],
+    flexShrink: 1,
+    textAlign: 'right',
   },
   peakValue: {
     ...typography.bodyStrong,
@@ -342,7 +395,15 @@ const styles = StyleSheet.create({
   transcriptText: {
     ...typography.body,
     color: palette.text[1],
+    flexShrink: 1,
+  },
+  transcriptBody: {
     flex: 1,
+    gap: spacing.xxs,
+  },
+  transcriptMeta: {
+    ...typography.micro,
+    color: palette.text[2],
   },
   riskRow: {
     flexDirection: 'row',
@@ -372,6 +433,11 @@ const styles = StyleSheet.create({
     ...typography.heading,
     fontVariant: ['tabular-nums'],
   },
+  cautiousCopy: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginBottom: spacing.md,
+  },
   chipWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -385,10 +451,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
     backgroundColor: palette.surface[2],
+    maxWidth: '92%',
   },
   ruleChipText: {
     ...typography.micro,
     color: palette.text[1],
+  },
+  emptyRules: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginBottom: spacing.sm,
   },
   flagRow: {
     flexDirection: 'row',

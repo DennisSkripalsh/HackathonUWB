@@ -4,14 +4,41 @@ const nodeDataChannel = require("node-datachannel");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
 
+function loadEnvLocal() {
+  const envPath = path.resolve(__dirname, "..", ".env.local");
+  if (!fs.existsSync(envPath)) {
+    return;
+  }
+  const file = fs.readFileSync(envPath, "utf8");
+  for (const rawLine of file.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) {
+      continue;
+    }
+    const key = line.slice(0, eqIdx).trim();
+    let value = line.slice(eqIdx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (!(key in process.env)) {
+      process.env[key] = value;
+    }
+  }
+}
+
+loadEnvLocal();
+
 // --- Config ---
-const SUPABASE_URL = "https://pummgziabdgoxyhjiybg.supabase.co";
+const SUPABASE_URL =
+  process.env.SUPABASE_URL || "https://pummgziabdgoxyhjiybg.supabase.co";
 const SUPABASE_ANON_KEY =
+  process.env.SUPABASE_ANON_KEY ||
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1bW1nemlhYmRnb3h5aGppeWJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcwNTc5ODYsImV4cCI6MjA5MjYzMzk4Nn0.mlpZ2ezSgkO-5_R67f_MCdaLeYlhMkLeebCStOYpPmU";
-
 const SIGNALING_EVENT = "signaling";
-
-// Peer IDs — must match what the app uses
 const BOT_PEER_ID = "bot-caller";
 const RECEIVER_PEER_ID = process.argv[3] || "device-a";
 
@@ -50,6 +77,12 @@ function parseWav(filePath) {
 
 // --- Main ---
 async function main() {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    console.error("Missing SUPABASE_URL and/or SUPABASE_ANON_KEY.");
+    console.error("Set them in .env.local at repo root or export them in your shell.");
+    process.exit(1);
+  }
+
   if (!fs.existsSync(audioFile)) {
     console.error(`Audio file not found: ${audioFile}`);
     console.error("Usage: node bot-caller.js [path-to-wav-file] [receiver-peer-id]");
@@ -68,12 +101,10 @@ async function main() {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 
-  // Create peer connection
   const peer = new nodeDataChannel.PeerConnection("bot-caller", {
     iceServers: ["stun:stun.l.google.com:19302"],
   });
 
-  // Set up audio track with Opus codec
   const audio = new nodeDataChannel.Audio("audio", "SendOnly");
   audio.addOpusCodec(OPUS_PAYLOAD_TYPE);
   audio.addSSRC(OPUS_SSRC, "bot-audio");
@@ -92,7 +123,7 @@ async function main() {
   let streamingInterval = null;
 
   track.onOpen(() => {
-    console.log("Track opened — streaming audio...");
+    console.log("Track opened - streaming audio...");
     const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS;
     let offset = 0;
 
@@ -122,7 +153,6 @@ async function main() {
     console.log("Gathering state:", state);
   });
 
-  // --- Step 1: Subscribe to the call room channel ---
   const callChannel = supabase.channel(`call:${callId}`, {
     config: { broadcast: { self: false } },
   });
@@ -135,8 +165,7 @@ async function main() {
 
     switch (msg.kind) {
       case "call.accepted":
-        console.log(`Call accepted by ${msg.byPeerId} — sending SDP offer...`);
-        // Set local description and send offer once gathering completes
+        console.log(`Call accepted by ${msg.byPeerId} - sending SDP offer...`);
         peer.onLocalCandidate((candidate, mid) => {
           console.log("Sending ICE candidate");
           callChannel.send({
@@ -187,7 +216,7 @@ async function main() {
 
       case "call.end":
       case "call.reject":
-        console.log(`Call ${msg.kind} — stopping.`);
+        console.log(`Call ${msg.kind} - stopping.`);
         if (streamingInterval) clearInterval(streamingInterval);
         peer.close();
         process.exit(0);
@@ -196,7 +225,7 @@ async function main() {
   });
 
   await new Promise((resolve, reject) => {
-    callChannel.subscribe((status, err) => {
+    callChannel.subscribe((status) => {
       if (status === "SUBSCRIBED") {
         console.log("Subscribed to call room:", `call:${callId}`);
         resolve();
@@ -206,13 +235,12 @@ async function main() {
     });
   });
 
-  // --- Step 2: Send call invite to receiver's inbox ---
   const inboxChannel = supabase.channel(`inbox:${RECEIVER_PEER_ID}`, {
     config: { broadcast: { self: false } },
   });
 
   await new Promise((resolve, reject) => {
-    inboxChannel.subscribe((status, err) => {
+    inboxChannel.subscribe((status) => {
       if (status === "SUBSCRIBED") {
         console.log("Subscribed to inbox:", `inbox:${RECEIVER_PEER_ID}`);
         resolve();
@@ -222,7 +250,6 @@ async function main() {
     });
   });
 
-  // Small delay to ensure channel is ready
   await new Promise((r) => setTimeout(r, 500));
 
   const invite = {

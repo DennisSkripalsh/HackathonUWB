@@ -3,7 +3,7 @@
  * Use for any "raised" surface (forms, panels, banners).
  */
 import React, { ReactNode } from 'react';
-import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
+import { StyleProp, View, ViewStyle } from 'react-native';
 import { elevation, spacing } from '../../theme';
 import { BlurIntensity, BlurSurface } from './BlurSurface';
 

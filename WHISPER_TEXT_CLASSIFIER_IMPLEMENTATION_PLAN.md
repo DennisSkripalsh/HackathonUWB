@@ -1,514 +1,333 @@
-# Whisper Local Transcription + Text AI/Fraud Classification Plan
+# Whisper + Gemma On-Device Text Risk Plan
 
 ## Purpose
 
-Add a fully on-device text analysis lane to the existing iOS call analyzer:
+Upgrade the current text analysis lane to use Gemma for bonus-point alignment while keeping the existing non-blocking call pipeline:
 
 1. Transcribe remote caller audio with local Whisper.
-2. Classify transcript windows for:
-   - AI-authorship style risk
-   - Scam/fraud intent risk
-3. Feed those text signals into the same call score engine with lower weight than audio detectors.
-4. Save explainable evidence (transcript snippets + text risk reasons) for post-call review.
+2. Analyze transcript windows with a local Gemma model.
+3. Produce two text-risk signals from Gemma output:
+   - `ai_style_prob` (AI-authored / AI-refined style likelihood)
+   - `fraud_intent_prob` (scam/fraud intent likelihood)
+4. Fuse Gemma signals with deterministic fraud rules and feed the existing score engine.
+5. Persist explainable evidence (snippets + reason tags + Gemma outputs) for archive review.
 
-This plan is intentionally hackathon-first: reliable demo behavior, low integration risk, and clear fallback paths.
+This plan is hackathon-first: high demo reliability, low regression risk, and clear fallback behavior.
 
-## Repo Reality and Source of Truth
+## Repo Source Of Truth
 
-The repository currently contains duplicated trees (`/src`, `/ios`) and an app project under `/app`.
+Implementation scope is `app/` only.
 
-For implementation, treat `/app` as canonical because it has:
+- App runtime: `app/src/*`
+- iOS native: `app/ios/Hestia/*`
+- Calibration scripts: `bot/*`
 
-- React Native app config and scripts: `app/package.json`
-- iOS target and Podfile: `app/ios/Hestia`, `app/ios/Podfile`
-- Active UI/state architecture: `app/src/state`, `app/src/ui`, `app/src/navigation`
+Root-level duplicate trees (`src/`, `ios/`) are read-only for this effort.
 
-Action for team alignment before coding:
+## Current Baseline
 
-- Agree that all new work lands under `app/`.
-- Keep root-level duplicate files read-only or retire them after hackathon.
+Already implemented and reusable:
 
-## Current Baseline (from repo)
+- WebRTC PCM tap and chunking: `app/ios/Hestia/WebRTCAudioPaths.swift`
+- Non-blocking analyzer queue: `app/ios/Hestia/AudioAnalyzer.swift`
+- Rolling score + source tagging: `app/ios/Hestia/ScoreEngine.swift`
+- Evidence storage + bridge events: `app/ios/Hestia/CallEvidenceStore.swift`, `NativeBridge.swift`
+- RN evidence/UI wiring: `app/src/state/*`, `app/src/ui/screens/*`
+- Calibration scripts and matrix templates: `bot/*`, `DEMO_HARDENING_TEST_MATRIX.md`
 
-Already present:
-
-- WebRTC remote audio tap to fixed PCM chunks: `app/ios/Hestia/WebRTCAudioPaths.swift`
-- Async analyzer queue and rolling score skeleton: `app/ios/Hestia/AudioAnalyzer.swift`, `app/ios/Hestia/ScoreEngine.swift`
-- Call session sync to RN bridge: `app/ios/Hestia/CallManager.swift`, `app/ios/Hestia/NativeBridge.swift`, `app/src/types/callSession.ts`
-- UI/state currently driven by `useCallBridge` and stores: `app/src/state/*`
-- Archive detail screen already has transcript and "why flagged" sections (mocked): `app/src/ui/screens/ArchiveDetailScreen.tsx`
-
-Gap to fill:
-
-- No local ASR yet.
-- No text classifier pipeline yet.
-- No persisted real transcript evidence yet.
-
-## Product Requirements for This Lane
-
-1. On-device only (no cloud transcription/classification).
-2. Real-time enough for active-call warning contribution.
-3. Text signals are secondary weight (audio remains primary).
-4. One-notification-per-call behavior remains unchanged.
-5. Evidence saved per flagged call for demo replay.
-
-## Architecture Overview
+## Architecture (Gemma Version)
 
 ```text
 Remote WebRTC PCM (16 kHz mono Int16)
-  -> AudioAnalyzer queue
-  -> TranscriptionEngine (Whisper local)
-  -> TextFeatureEngine
-      -> AITextClassifier (prob_ai_text)
-      -> FraudIntentClassifier (prob_fraud)
-      -> FraudRuleEngine (deterministic reasons)
-  -> TextRiskFusion (weighted points, confidence-gated)
-  -> ScoreEngine ingest(delta)
-  -> CallManager updates CallSessionSnapshot
-  -> RN bridge/UI + archive persistence
+  -> AudioAnalyzer queue (bounded)
+  -> WhisperTranscriber (on-device)
+  -> Transcript window normalizer
+  -> GemmaRiskEngine (on-device LLM inference)
+      -> PromptBuilder (strict JSON schema)
+      -> JSON parser + validation
+      -> Risk extraction (ai_style_prob, fraud_intent_prob, reason tags)
+  -> FraudRuleEngine (deterministic backup / boost)
+  -> TextRiskFusion (confidence gates + budget limits)
+  -> ScoreEngine ingest(source-tagged)
+  -> CallManager snapshot updates
+  -> NativeBridge -> RN UI + archive persistence
 ```
 
-## Core Technical Decisions
+## Core Decisions
 
-### 1) Local ASR choice
+### 1) ASR lane remains Whisper
 
-Use `whisper.cpp` in iOS native layer with a small English model first.
+- Keep `WhisperTranscriber.swift` as ASR input.
+- Continue using lightweight model defaults (`tiny.en`) unless accuracy requires upgrade.
 
-- Start model: `tiny.en` (or quantized equivalent) for low latency.
-- Upgrade to `base.en` only if needed after profiling on iPhone 14 Pro.
-- Keep ASR in Swift-facing wrapper so model backend can be swapped later.
+### 2) Text understanding lane becomes Gemma
 
-### 2) Text classification approach
+Target preference:
 
-Use a hybrid classifier stack:
+- `Gemma 4` if an on-device-compatible quantized package/runtime is available in your toolchain.
+- If not feasible on iPhone 14 Pro memory/latency, use a smaller Gemma variant (for example `Gemma 3n` or `Gemma 2B` instruction-tuned quantized).
 
-- `AITextClassifier` (Core ML text classifier model): probability text is AI-authored/refined.
-- `FraudIntentClassifier` (Core ML text classifier model): probability transcript indicates scam/fraud intent.
-- `FraudRuleEngine` (rules/regex/keyword patterns): deterministic explainability and low-data fallback.
+Practical rule:
 
-Why hybrid for hackathon:
+- Choose the largest Gemma variant that keeps p95 text pipeline latency <= 2500 ms and no call-audio degradation.
 
-- Better demo stability when ASR is noisy.
-- Explainable reasons for archive screen.
-- Works even if ML model confidence is weak.
+### 3) Gemma output must be strict JSON
 
-### 3) Score contribution policy
+Gemma must return a JSON object only, parseable without heuristics:
 
-Text remains lower weight than acoustic pipeline.
+- `ai_style_prob` (0..1)
+- `fraud_intent_prob` (0..1)
+- `reason_tags` (array of short machine tags)
+- `reason_text` (short explanation)
+- `confidence` (0..1)
 
-- Audio lane (existing + future native audio detectors): high weight.
-- Text AI style lane: low weight.
-- Text fraud lane: medium-low weight.
+Reject / downweight malformed outputs.
 
-Proposed point budget per 30s rolling window:
+### 4) Text lane remains secondary
 
-- Audio detectors: up to +20
-- External/aux voice classifier lane: up to +8
-- Text AI style lane: up to +4
-- Text fraud lane: up to +6
+Maintain score budget controls:
 
-Total threshold stays near current `24`, then calibrated after rehearsal.
+- Text lane normal budget <= 35% of threshold
+- Under load budget <= 20% of threshold
+- Audio lane remains primary driver
 
-### 4) Confidence gates (mandatory)
+## New/Updated Native Modules
 
-Do not score text window unless:
-
-- Minimum tokens: >= 8
-- Whisper confidence above threshold (example >= 0.60)
-- Not duplicate window text hash
-- At least 2 suspicious windows before max text points are awarded
-
-This is key to avoid false positives from ASR artifacts.
-
-## New Native Modules (iOS)
-
-Create under `app/ios/Hestia/`:
+### Keep and adapt
 
 1. `WhisperTranscriber.swift`
-   - Owns model load/unload.
-   - Accepts PCM chunk stream.
-   - Emits transcript segments with timestamps and confidence.
-
 2. `TranscriptionBuffer.swift`
-   - Sliding window assembly (for example 3 to 5 seconds speech windows).
-   - Optional simple VAD/energy gate to skip silence.
+3. `FraudRuleEngine.swift`
+4. `TextRiskFusion.swift`
+5. `AudioAnalyzer.swift`
 
-3. `TextRiskClassifier.swift`
-   - Loads Core ML text models.
-   - Runs both AI-style and fraud-intent classification.
+### Replace classifier role with Gemma runtime modules
 
-4. `FraudRuleEngine.swift`
-   - Regex + keyword + phrase templates.
-   - Outputs deterministic reasons and severity bumps.
+1. `GemmaRuntime.swift`
+   - Loads local Gemma weights
+   - Executes local inference
+   - Manages lifecycle and thread safety
 
-5. `TextRiskFusion.swift`
-   - Combines model probabilities + rule score + ASR confidence.
-   - Returns normalized text deltas for `ScoreEngine`.
+2. `GemmaPromptBuilder.swift`
+   - Builds system + user prompt for transcript windows
+   - Enforces strict JSON output contract
 
-6. `CallEvidenceStore.swift`
-   - Call-scoped transcript windows and reasons.
-   - Produces summary payload for JS archive UI.
+3. `GemmaRiskParser.swift`
+   - Validates/parses JSON
+   - Applies sanity clamps to probabilities
 
-## Data Contracts
+4. `GemmaRiskEngine.swift`
+   - Orchestrates prompt -> inference -> parsing
+   - Returns normalized risk object + latency metadata
 
-### Native call-level evidence struct
+5. `TextRiskClassifier.swift` (compatibility wrapper)
+   - Keep public API stable
+   - Internally call GemmaRiskEngine
+   - Fallback to heuristic mode if Gemma unavailable
 
-Add a call-scoped evidence model:
+## Prompt Contract For Gemma
 
-- `callId: String`
-- `segments: [TranscriptSegment]`
-- `textRiskEvents: [TextRiskEvent]`
-- `aiTextMaxProb: Double`
-- `fraudMaxProb: Double`
-- `finalTextPoints: Int`
+Use a deterministic instruction template (no free-form narrative):
 
-### Transcript segment shape
+- Input: transcript snippet + optional prior context
+- Output: JSON only
+- Max output tokens constrained
+- Temperature low for stability
 
-- `startMs: UInt64`
-- `endMs: UInt64`
-- `text: String`
-- `asrConfidence: Double`
-- `tokenCount: Int`
+Example required schema:
 
-### Text risk event shape
+```json
+{
+  "ai_style_prob": 0.0,
+  "fraud_intent_prob": 0.0,
+  "confidence": 0.0,
+  "reason_tags": ["urgency", "payment_request"],
+  "reason_text": "Short explanation"
+}
+```
 
-- `timestampMs: UInt64`
-- `aiTextProb: Double`
-- `fraudProb: Double`
-- `ruleHits: [String]`
-- `awardedPoints: Int`
+If parse fails:
 
-## Score Engine Changes
+- set zero scores
+- log parse failure reason
+- do not block call path
 
-File: `app/ios/Hestia/ScoreEngine.swift`
+## Data Contract Updates
 
-Extend to support source-tagged deltas (keep backwards compatibility):
+### Call session / bridge fields
 
-- Existing: `ingest(delta: Int, wallClockMs: UInt64)`
-- New optional API:
-  - `ingest(delta: Int, source: ScoreSource, wallClockMs: UInt64)`
+Retain current text fields and add Gemma metadata if needed:
 
-Add `ScoreSource` enum:
+- `textAiProb`
+- `textFraudProb`
+- `textRiskPoints`
+- `textRuleHits`
+- `lastTranscriptSnippet`
+- optional: `textModelName` (e.g., `gemma-4-q4`)
+- optional: `textModelLatencyMs`
 
-- `audioSpectral`
-- `audioProsody`
-- `audioSilenceBreath`
-- `voiceClassifier`
-- `textAiStyle`
-- `textFraud`
+### Evidence payload additions
 
-Reason:
+Store per event:
 
-- Better debug and calibration by source.
-- Easy UI/archive explanation later.
+- timestamp
+- snippet
+- `ai_style_prob`
+- `fraud_intent_prob`
+- reason tags
+- awarded points
+- model id
+- inference latency
 
-## Audio Analyzer Integration
+## Score Engine Mapping
 
-File: `app/ios/Hestia/AudioAnalyzer.swift`
+Recommended source tags:
 
-Current behavior is placeholder delta scoring. Replace with staged pipeline:
+- `textGemmaAiStyle`
+- `textGemmaFraudIntent`
+- `textRules`
 
-1. Keep existing bounded queue and worker model.
-2. For remote chunks:
-   - Feed current audio detectors (existing lane).
-   - Feed `WhisperTranscriber` stream buffer.
-3. On transcript segment output:
-   - Run `TextRiskClassifier` + `FraudRuleEngine`.
-   - Fuse score with confidence gates.
-   - Ingest text delta to `ScoreEngine`.
-4. Emit enriched updates back via `CallManager`.
+Keep existing source-tagged API compatibility.
 
-Non-blocking requirement:
+## AudioAnalyzer Integration Rules
 
-- Text pipeline runs async and must never block WebRTC render callback.
+1. Never run Gemma on render callback threads.
+2. Bound in-flight Gemma windows.
+3. Drop old text windows under pressure (do not queue unbounded).
+4. Apply existing confidence gates:
+   - min token count
+   - min ASR confidence
+   - duplicate-window suppression
+   - repeated-suspicion requirement
+5. Emit periodic updates even without new Gemma output.
 
-## Bridge and Session Contract Updates
+## Model Assets and Runtime Integration
 
-### Swift bridge/session
+### iOS model assets folder
 
-Files:
+Use:
 
-- `app/ios/Hestia/CallSession.swift`
-- `app/ios/Hestia/CallManager.swift`
-- `app/ios/Hestia/NativeBridge.swift`
+- `app/ios/Hestia/Models/`
 
-Add optional fields to call snapshot:
+Expected assets:
 
-- `lastTranscriptSnippet: String`
-- `textAiProb: Double`
-- `textFraudProb: Double`
-- `textRiskPoints: Int`
+- Whisper: `ggml-tiny.en.bin` (or accepted aliases)
+- Gemma runtime weights (runtime-specific naming, documented in `Models/README.md`)
 
-Add new event channel for archive/evidence (optional but recommended):
+If Gemma runtime uses GGUF:
 
-- `onCallEvidenceReady` emitted when call ends.
+- place quantized Gemma `.gguf` in `Models/`
+- ensure runtime loader accepts selected filename(s)
 
-### TypeScript mirror
+### Validation script
 
-Files:
+`app/scripts/validate-model-assets.js` must validate:
 
-- `app/src/types/callSession.ts`
-- `app/src/bridge/nativeCallBridge.ts`
-- `app/src/services/callService.ts`
+- Whisper presence
+- Gemma presence
+- clear PASS/FAIL output with missing file list
 
-Update TS types and parser to include new fields.
+## Runtime Defaults (Demo-Safe)
 
-## Persistence and UI Plan
-
-### Store real evidence in archive
-
-Files:
-
-- `app/src/state/archive.ts`
-- `app/src/state/callBridge.ts`
-
-Replace placeholder transcript with real snippets from native evidence payload.
-
-Save per flagged call:
-
-- Transcript snippets (limited, for example top 3 to 8 windows)
-- Top fraud reasons (rule hits + model labels)
-- Peak text probabilities
-- Peak total score
-
-### UI updates
-
-Files:
-
-- `app/src/ui/screens/ArchiveDetailScreen.tsx`
-- `app/src/ui/screens/InCallScreen.tsx` (optional mini strip)
-
-Use real fields:
-
-- Show "AI text risk" and "fraud intent risk" percentages.
-- Show rule evidence chips (for example: `urgency`, `credential_request`, `payment_ask`).
-- Keep copy as "possible scam" not absolute statements.
-
-## Model Assets and Build Integration
-
-### iOS project
-
-- Bundle Whisper model file(s) under `app/ios/Hestia/Models/`.
-- Bundle Core ML models:
-  - `AITextClassifier.mlmodel`
-  - `FraudIntentClassifier.mlmodel`
-- Add models to Xcode target membership in `Hestia.xcodeproj`.
-
-### Pod integration
-
-File: `app/ios/Podfile`
-
-Add `whisper.cpp` pod or static source integration and run pod install.
-
-### Runtime controls
-
-Add feature flags (hardcoded config first, settings screen later):
-
-- `textPipelineEnabled`
-- `whisperModelVariant` (`tiny.en` or `base.en`)
-- `textAiWeight`
-- `textFraudWeight`
-
-Current demo-safe defaults:
+Keep conservative defaults until calibration pass:
 
 - `textPipelineEnabled = true`
-- `whisperModelVariant = "tiny.en"`
-- `textAiWeight = 0.45`
-- `textFraudWeight = 0.65`
-- Target behavior: text lane contributes <= 35% of total points in typical calls
+- `whisperModelVariant = tiny.en`
+- Gemma model preset = smallest viable quantized option first
+- `textAiWeight` conservative
+- `textFraudWeight` conservative
+- `maxTextScoreShareOfThreshold = 0.35`
+- `maxTextScoreShareUnderLoad = 0.20`
 
-## Privacy and Data Retention Rules
+## Implementation Phases (Gemma Migration)
 
-For hackathon-safe behavior:
+## Phase 0: Plan and ownership alignment
 
-1. Default to not saving raw PCM/audio.
-2. Save only compact transcript snippets and derived scores.
-3. Save only flagged call evidence unless debug mode enabled.
-4. Add explicit "Demo only" note in settings/about screen.
+- Confirm `app/` only
+- Confirm Gemma runtime choice and artifact format
 
-## Implementation Phases
+Done when:
 
-## Phase 0 - Alignment and cleanup (0.5 day)
+- Team agrees runtime stack and asset format
 
-- Freeze `app/` as source of truth.
-- Decide whether to delete or ignore root duplicate `ios/src` trees.
-- Add this plan doc to team task board.
+## Phase 1: Gemma runtime integration
 
-Definition of done:
+- Add runtime module(s)
+- Load model from `Models/`
+- Implement safe fallback behavior
 
-- Team agrees all changes land in `app/`.
+Done when:
 
-## Phase 1 - Whisper native integration (1 day)
+- Gemma inference runs locally with test input
 
-- Add Whisper dependency and model bundle.
-- Implement `WhisperTranscriber.swift` with stream API.
-- Validate local transcription from canned WAV and live call chunks.
+## Phase 2: Prompt + parser + classifier wrapper
 
-Definition of done:
+- Implement strict prompt
+- Implement JSON parser and clamps
+- Route `TextRiskClassifier` through Gemma engine
 
-- Transcript segments are emitted during an active call.
+Done when:
 
-## Phase 2 - Text classifiers and rule engine (1 day)
+- Stable `ai_style_prob` and `fraud_intent_prob` are returned for transcript windows
 
-- Add Core ML classifiers and wrapper.
-- Implement fraud rule engine for deterministic reasons.
-- Implement confidence gates and dedupe logic.
+## Phase 3: Fusion + scoring + bridge parity
 
-Definition of done:
+- Integrate Gemma output into `AudioAnalyzer`
+- Preserve budgets and gates
+- Verify Swift/TS schema parity
 
-- For each transcript window, pipeline outputs:
-  - `aiTextProb`
-  - `fraudProb`
-  - `ruleHits`
-  - `textDelta`
+Done when:
 
-## Phase 3 - Score fusion + bridge wiring (0.5 to 1 day)
+- In-call UI receives live Gemma-driven text risk fields
 
-- Extend `ScoreEngine` and `AudioAnalyzer` integration.
-- Add new session fields and RN bridge event support.
-- Update TS contracts and call service parsing.
+## Phase 4: Evidence + archive UX
 
-Definition of done:
+- Persist reason tags and Gemma metadata
+- Ensure archive shows real evidence for native calls
 
-- In-call UI receives live text risk fields.
+Done when:
 
-## Phase 4 - Archive persistence and UI evidence (0.5 to 1 day)
+- Ended flagged calls show transcript + reason tags + risk values
 
-- Persist transcript snippets + reasons in archive store.
-- Replace mocked transcript content in detail screen.
-- Add risk breakdown section using real values.
+## Phase 5: Calibration + constant lock
 
-Definition of done:
+- Run 12-call sweep
+- Evaluate scenario and global gates
+- Lock constants only when all gates pass
 
-- End a flagged call and see real transcript/reasons in archive detail.
+Done when:
 
-## Phase 5 - Calibration + demo hardening (1 day)
+- Matrix gates pass and constants are locked in config/docs
 
-- Tune thresholds and weights using bot audio set.
-- Validate one-alert-per-call behavior with mixed signals.
-- Record final demo presets in settings constants.
+## Calibration Gates (unchanged intent)
 
-Latest calibration pass notes:
-
-- Signaling path check succeeded (`bot/test-signaling.js`).
-- Full bot caller run is currently blocked because `bot/audio/ai-voice-sample.wav` is missing.
-- Until the four scenario clips are added (`ai-neutral`, `ai-scam`, `human-neutral`, `human-scam`), keep conservative defaults above and treat text lane as auxiliary.
-
-Definition of done:
-
-- Stable repeatable demo: AI audio triggers warning, human control samples mostly do not.
-
-## Training and Calibration Plan for Text Models
-
-## Dataset slices
-
-1. Human conversational transcripts.
-2. AI-generated/refined conversational transcripts.
-3. Scam/fraud transcript corpus (bank, IRS, gift cards, OTP, urgency patterns).
-4. ASR-noised variants to simulate Whisper errors.
-
-## Output labels
-
-- `ai_style`: `human`, `ai_refined`, `ai_generated`
-- `fraud_intent`: `none`, `low`, `medium`, `high`
-
-For runtime simplicity, map to probabilities:
-
-- `prob_ai_text`
-- `prob_fraud`
-
-## Calibration
-
-- Use temperature scaling or Platt scaling offline.
-- Set conservative thresholds to minimize false hard alerts.
-- Keep fraud rules as boost, not sole trigger.
-
-## Testing Matrix Additions
-
-Extend `DEMO_HARDENING_TEST_MATRIX.md` with new cases:
-
-- Clean human speech, no scam content.
-- Human speech with scam script.
-- AI speech with neutral content.
-- AI speech with scam content.
-- Heavy noise and packet loss scenarios.
-- Fast speaker and accented speaker sanity checks.
-
-Track per case:
-
-- ASR latency (window ingest to transcript)
-- Text classifier latency
-- Total score trajectory
-- Alert/no-alert correctness
-
-## Acceptance Targets (hackathon realistic)
-
-1. End-to-end text pipeline latency <= 2.5s for 4 to 5 second windows.
-2. No audio glitches caused by ASR/classifier load.
-3. Text lane contributes < 35% of total points in most calls.
-4. Fraud script calls are more likely to trigger than neutral AI voice alone.
-5. Archive shows non-empty real transcript evidence on flagged calls.
+- AI neutral: hard alert rare
+- AI scam: hard alert reliable
+- Human neutral: no hard alerts
+- Human scam: fraud signal rises without AI-style dominance
+- Global p95 text latency <= 2500 ms
+- Duplicate alerts per call = 0
+- Text share median <= 35%, p95 <= 45%
 
 ## Risks and Mitigations
 
-1. Risk: Whisper runtime too slow on-device.
-   - Mitigation: Start with `tiny.en`, increase window size, lower decode beam size.
+1. Gemma model too heavy for device
+- Mitigation: step down model size/quantization, reduce prompt/context length
 
-2. Risk: ASR errors create text false positives.
-   - Mitigation: Confidence gates + repeated-window requirement + low text weight.
+2. JSON instability from LLM output
+- Mitigation: strict prompt, low temperature, parser validation, clamp + fallback zeroing
 
-3. Risk: Duplicate code trees cause integration misses.
-   - Mitigation: Only edit `app/` and enforce path checks in PR review.
+3. Latency spikes under call load
+- Mitigation: bounded in-flight queue, drop-old policy, load-based text budget throttle
 
-4. Risk: Classifier training data quality is weak.
-   - Mitigation: Keep rule engine as fallback and expose confidence in UI.
-
-## File-by-File Change Map (planned)
-
-Native iOS (`app/ios/Hestia`):
-
-- `AudioAnalyzer.swift` (integrate Whisper + text pipeline)
-- `ScoreEngine.swift` (source-tagged scoring)
-- `CallManager.swift` (propagate new text fields)
-- `CallSession.swift` (extend snapshot schema)
-- `NativeBridge.swift` (optional evidence event)
-- `WhisperTranscriber.swift` (new)
-- `TranscriptionBuffer.swift` (new)
-- `TextRiskClassifier.swift` (new)
-- `FraudRuleEngine.swift` (new)
-- `TextRiskFusion.swift` (new)
-- `CallEvidenceStore.swift` (new)
-- `Models/*` (new bundled assets)
-
-iOS build config:
-
-- `app/ios/Podfile` (Whisper dependency)
-- `app/ios/Hestia.xcodeproj/project.pbxproj` (model/resource inclusion)
-
-React Native (`app/src`):
-
-- `types/callSession.ts`
-- `bridge/nativeCallBridge.ts`
-- `services/callService.ts`
-- `state/callBridge.ts`
-- `state/archive.ts`
-- `ui/screens/InCallScreen.tsx` (optional live text risk strip)
-- `ui/screens/ArchiveDetailScreen.tsx` (real transcript/evidence)
-- `ui/screens/SettingsScreen.tsx` (weights/toggles if time)
-
-## Suggested Execution Order for Team
-
-1. Native/infra teammate: Whisper integration + text classifier wrappers.
-2. Native scoring teammate: `AudioAnalyzer` and `ScoreEngine` fusion.
-3. RN teammate: bridge type updates + archive UI wiring.
-4. QA/demo teammate: run test matrix and tune thresholds.
+4. False positives from ASR noise
+- Mitigation: existing confidence gates + repeated-suspicion requirement + rules as secondary boost
 
 ## Final Recommendation
 
-Implement local Whisper + hybrid text classifier as a secondary scoring lane now.
+Migrate text-risk inference from Core ML classifiers to a Gemma-based on-device inference lane, while preserving your current non-blocking architecture and budgeted score fusion.
 
-- Keep audio detectors as primary trust signal.
-- Use text lane for extra context and fraud intent boost.
-- Persist explainable text evidence for demo credibility.
-
-This gives the strongest hackathon story: real-time on-device voice analysis plus semantic fraud awareness, without adding cloud dependencies.
+- Whisper stays as transcript source.
+- Gemma becomes semantic reasoning layer.
+- Rules remain deterministic guardrails.
+- Audio detection remains primary trust signal.

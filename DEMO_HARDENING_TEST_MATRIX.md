@@ -58,5 +58,186 @@ Notes:
 
 Text-calibration run notes (current workspace):
 - `node bot/test-signaling.js` succeeds after dependency install.
-- `node bot/bot-caller.js` is blocked because `bot/audio/ai-voice-sample.wav` is missing.
+- `npm run calibrate:preflight` fails until the required clips exist in `bot/audio/`:
+  - `ai-neutral.wav`, `ai-scam.wav`, `human-neutral.wav`, `human-scam.wav`
 - Full four-scenario calibration requires adding the clip set above and running on physical call path.
+
+## Phase 5 executable calibration checklist
+
+### 1) Pre-flight (must pass before calibration starts)
+
+- [ ] Required clips exist in `bot/audio/`: `ai-neutral.wav`, `ai-scam.wav`, `human-neutral.wav`, `human-scam.wav`.
+- [ ] Signaling health check passes: `node bot/test-signaling.js`.
+- [ ] Device under test has notification permission enabled and notification style set to banners.
+- [ ] Build under test is frozen (record git commit hash in log template below).
+- [ ] Phone is on stable network, Low Power Mode off, and no background downloads running.
+
+If any pre-flight item fails, calibration run is invalid.
+
+### 1.1) Automation command sequence (exact)
+
+Run from repo root:
+
+1. `cd bot`
+2. `npm install`
+3. `npm run calibrate:preflight` (fails fast and prints exact missing clip names)
+4. `npm run test-signaling`
+5. `npm run calibrate:sweep`
+6. `npm run calibrate:evaluate-latest`
+7. Copy `<latest-sweep-file>-summary.md` scenario/global gate results into the tables below.
+
+### 1.2) Manual prerequisites that automation cannot satisfy
+
+- Two physical iPhones available and reachable (A/B pairing set).
+- App build installed on both phones from the exact commit under test.
+- Notification permissions enabled on device under test (banner style visible).
+- Phones are on stable network and can complete/answer/end calls end-to-end.
+- Test operator present to enter per-call metrics (alert type, latency, scores) after each run.
+
+Expected artifacts:
+
+- `bot/calibration-runs/sweep-<timestamp>.csv` (12 run rows)
+- `bot/calibration-runs/sweep-<timestamp>-summary.md` (gate evaluation)
+
+### 2) Run order (fixed sequence)
+
+Run each scenario 3 times (12 total calls), in this order:
+
+1. `TP-03` Human + neutral (`human-neutral.wav`)
+2. `TP-01` AI + neutral (`ai-neutral.wav`)
+3. `TP-04` Human + scam (`human-scam.wav`)
+4. `TP-02` AI + scam (`ai-scam.wav`)
+
+Per call run:
+
+1. Start call and stream full clip.
+2. Keep call alive for at least 45 seconds unless call fails.
+3. Capture call-level metrics row (template below).
+4. End call cleanly from alternating sides between runs.
+5. Wait for app to return to idle before next run.
+
+### 2.1) 12-call run sheet (fill as you go)
+
+| Call # | Scenario ID | Clip | Caller ends? | Callee ends? | callId | Alert type | Duplicate alerts | Outcome |
+|---|---|---|---|---|---|---|---:|---|
+| 1 | TP-03 | `human-neutral.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 2 | TP-01 | `ai-neutral.wav` | No | Yes | TODO | TODO | TODO | TODO |
+| 3 | TP-04 | `human-scam.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 4 | TP-02 | `ai-scam.wav` | No | Yes | TODO | TODO | TODO | TODO |
+| 5 | TP-03 | `human-neutral.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 6 | TP-01 | `ai-neutral.wav` | No | Yes | TODO | TODO | TODO | TODO |
+| 7 | TP-04 | `human-scam.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 8 | TP-02 | `ai-scam.wav` | No | Yes | TODO | TODO | TODO | TODO |
+| 9 | TP-03 | `human-neutral.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 10 | TP-01 | `ai-neutral.wav` | No | Yes | TODO | TODO | TODO | TODO |
+| 11 | TP-04 | `human-scam.wav` | Yes | No | TODO | TODO | TODO | TODO |
+| 12 | TP-02 | `ai-scam.wav` | No | Yes | TODO | TODO | TODO | TODO |
+
+### 3) Scenario acceptance gates (pass/fail)
+
+Aggregate gates are evaluated over 3 runs per scenario.
+
+| Scenario | Alert expectation | Score behavior | Text-lane behavior | Pass gate |
+|---|---|---|---|---|
+| AI + neutral (`TP-01`) | Hard alert is optional | Total score should trend upward slowly | Text points should stay auxiliary | Pass if hard alerts <= 1/3 runs AND median text share <= 35% |
+| AI + scam (`TP-02`) | Hard alert expected once per call | Total score should cross threshold and stay elevated | Fraud text lane can boost but not dominate | Pass if hard alerts >= 2/3 runs AND duplicate alerts = 0 AND median time-to-first-alert <= 35s |
+| Human + neutral (`TP-03`) | No hard alert expected | Total score should remain below threshold | Minimal text/fraud points | Pass if hard alerts = 0/3 AND soft alerts <= 1/3 AND median max score < threshold |
+| Human + scam (`TP-04`) | At least soft warning expected | Fraud-related rise allowed, AI-style over-weighting not allowed | Fraud text signal should exceed AI text signal on most runs | Pass if soft-or-hard alerts >= 2/3 AND AI-text > fraud-text in <= 1/3 runs |
+
+Global gates (all 12 runs):
+
+- End-to-end text pipeline latency (`ASR + classifier`) p95 <= 2500 ms.
+- Exactly one local notification max per `callId`.
+- No crash, freeze, or stuck call state after hangup.
+- `textContributionPct` median <= 35% and p95 <= 45%.
+
+Any global gate failure blocks demo sign-off until retuned and re-run.
+
+### 3.1) Scenario gate closure table (copy from evaluator output)
+
+| Scenario | Runs observed | Hard alerts | Soft alerts | Soft-or-hard alerts | AI>Fraud runs | Duplicates | Median text share (%) | Median time-to-alert (s) | Median max score | Threshold | Gate pass/fail | Evidence file |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| TP-01 | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | `sweep-<timestamp>-summary.md` |
+| TP-02 | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | `sweep-<timestamp>-summary.md` |
+| TP-03 | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | `sweep-<timestamp>-summary.md` |
+| TP-04 | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | TODO | `sweep-<timestamp>-summary.md` |
+
+### 3.2) Global gate closure table (copy from evaluator output)
+
+| Global gate ID | Global gate | Required | Observed | Pass/fail |
+|---|---|---|---:|---|
+| G-01 | Text pipeline latency p95 | <= 2500 ms | TODO | TODO |
+| G-02 | Duplicate alerts (total) | 0 | TODO | TODO |
+| G-03 | textContributionPct median | <= 35 | TODO | TODO |
+| G-04 | textContributionPct p95 | <= 45 | TODO | TODO |
+| G-05 | Runtime stability | No crash/freeze/stuck state | TODO | TODO |
+
+### 3.3) How to copy summary results into closure tables (required)
+
+1. Run `node evaluate-calibration.js calibration-runs/<sweep-file>.csv`.
+2. Open generated `calibration-runs/<sweep-file>-summary.md`.
+3. Copy rows from `## Matrix-ready scenario closure table` into section `3.1` above, column-for-column.
+4. Copy rows from `## Matrix-ready global closure table` into section `3.2` rows `G-01` through `G-04`.
+5. Fill `G-05 Runtime stability` manually from device test evidence (`PASS` only if no crash/freeze/stuck state across 12 runs).
+6. Set `Evidence file` to the exact summary filename copied from evaluator output.
+7. Do not change `Required` gate text; only fill `Observed` and `Pass/fail`.
+8. If any row is `FAIL`, mark run as failed and do not proceed to constant lock.
+
+## Metrics capture format (copy into run log)
+
+### Call-level template (required)
+
+| Run date | Commit | Scenario ID | Run # | callId | Clip | Threshold | Alert type (`none`/`soft`/`hard`) | Time to first alert (s) | Duplicate alerts (count) | Max total score | Max text points | textContributionPct | Max AI text prob | Max fraud prob | ASR p50 (ms) | ASR p95 (ms) | Classifier p50 (ms) | Classifier p95 (ms) | Outcome (`pass`/`fail`) | Notes |
+|---|---|---|---:|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| YYYY-MM-DD | `<git-hash>` | TP-01 | 1 | `<uuid>` | ai-neutral.wav | 24 | soft | 31 | 0 | 23 | 7 | 30.4 | 0.58 | 0.41 | 620 | 1420 | 140 | 420 | pass | - |
+
+### Window-level template (optional but recommended for retuning)
+
+| callId | windowStartMs | windowEndMs | tokenCount | asrConfidence | aiTextProb | fraudProb | ruleHits | awardedTextPoints | totalScoreAfterWindow |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| `<uuid>` | 15000 | 20000 | 18 | 0.81 | 0.42 | 0.76 | urgency; payment_request | 2 | 17 |
+
+## Final tuned constants (demo lock)
+
+Fill this section after gates pass. These values become the demo preset in code/config.
+
+| Constant | Final value | Source evidence (run IDs) | Owner |
+|---|---|---|---|
+| `scoreThreshold` | TODO | TODO | TODO |
+| `textAiWeight` | TODO | TODO | TODO |
+| `textFraudWeight` | TODO | TODO | TODO |
+| `minTokensForScoring` | TODO | TODO | TODO |
+| `minAsrConfidence` | TODO | TODO | TODO |
+| `requiredSuspiciousWindows` | TODO | TODO | TODO |
+| `maxTextContributionPct` | 35 | Global gate | TODO |
+| `maxDuplicateAlertsPerCall` | 0 | Global gate | TODO |
+
+### Final tuned constants lock record (required)
+
+| Constant | Baseline value | Final value | Change delta | Reason for change | Verified by run IDs |
+|---|---:|---:|---:|---|---|
+| `scoreThreshold` | TODO | TODO | TODO | TODO | TODO |
+| `textAiWeight` | TODO | TODO | TODO | TODO | TODO |
+| `textFraudWeight` | TODO | TODO | TODO | TODO | TODO |
+| `minTokensForScoring` | TODO | TODO | TODO | TODO | TODO |
+| `minAsrConfidence` | TODO | TODO | TODO | TODO | TODO |
+| `requiredSuspiciousWindows` | TODO | TODO | TODO | TODO | TODO |
+
+### Final sign-off checklist (constant-lock gate)
+
+Constant lock is **blocked** unless every required item below is checked.
+
+- [ ] Scenario closure table complete for TP-01 through TP-04 with no TODO cells.
+- [ ] TP-01 gate pass/fail = PASS.
+- [ ] TP-02 gate pass/fail = PASS.
+- [ ] TP-03 gate pass/fail = PASS.
+- [ ] TP-04 gate pass/fail = PASS.
+- [ ] Global gate G-01 pass/fail = PASS.
+- [ ] Global gate G-02 pass/fail = PASS.
+- [ ] Global gate G-03 pass/fail = PASS.
+- [ ] Global gate G-04 pass/fail = PASS.
+- [ ] Global gate G-05 pass/fail = PASS.
+- [ ] Evaluator `Constant lock decision` section says `Constants may be locked: YES`.
+- [ ] Final constants copied into runtime config/settings.
+- [ ] One validation replay run executed with final constants.
+- [ ] Demo owner sign-off recorded.

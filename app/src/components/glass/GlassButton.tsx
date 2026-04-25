@@ -82,7 +82,7 @@ export function GlassButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [
+      style={() => [
         { opacity: disabled ? 0.45 : 1 },
         fullWidth && styles.fullWidth,
         elevation.sm,

@@ -19,6 +19,7 @@ import {
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import {
   CallState,
+  type CallEvidencePayload as BridgeCallEvidencePayload,
   createIdleCallSessionSnapshot,
   type CallSessionSnapshot,
 } from '../types/callSession';
@@ -54,29 +55,14 @@ let voipPushTokenUnsub: (() => void) | null = null;
 let callEvidenceUnsub: (() => void) | null = null;
 let activeCallId: string | null = null;
 let activeCallTerminalHandled = false;
+const consumedEvidenceCallIds = new Set<string>();
+const consumedEvidenceCallIdOrder: string[] = [];
+const maxConsumedEvidenceCallIds = 64;
+const supportedEvidenceSchemaMin = 1;
+const supportedEvidenceSchemaMax = 2;
 let lastSignalingIssue: string | null = null;
 const signalingIssueSubscribers = new Set<(issue: string | null) => void>();
-export type CallEvidencePayload = {
-  callId: string;
-  endedAtMs: number;
-  segments: Array<{
-    startMs: number;
-    endMs: number;
-    text: string;
-    asrConfidence: number;
-    tokenCount: number;
-  }>;
-  textRiskEvents: Array<{
-    timestampMs: number;
-    aiTextProb: number;
-    fraudProb: number;
-    ruleHits: string[];
-    awardedPoints: number;
-  }>;
-  aiTextMaxProb: number;
-  fraudMaxProb: number;
-  finalTextPoints: number;
-};
+export type CallEvidencePayload = BridgeCallEvidencePayload;
 let lastCallEvidence: CallEvidencePayload | null = null;
 const callEvidenceSubscribers = new Set<(evidence: CallEvidencePayload) => void>();
 let appStateSubscription: { remove(): void } | null = null;
@@ -103,13 +89,37 @@ function publishCallEvidence(evidence: CallEvidencePayload): void {
   });
 }
 
+function markEvidenceCallIdConsumed(callId: string): void {
+  if (!callId || consumedEvidenceCallIds.has(callId)) {
+    return;
+  }
+  consumedEvidenceCallIds.add(callId);
+  consumedEvidenceCallIdOrder.push(callId);
+  if (consumedEvidenceCallIdOrder.length > maxConsumedEvidenceCallIds) {
+    const evicted = consumedEvidenceCallIdOrder.shift();
+    if (evicted) {
+      consumedEvidenceCallIds.delete(evicted);
+    }
+  }
+}
+
+function clearConsumedEvidenceCallId(callId: string): void {
+  if (!callId || !consumedEvidenceCallIds.delete(callId)) {
+    return;
+  }
+  const idx = consumedEvidenceCallIdOrder.indexOf(callId);
+  if (idx >= 0) {
+    consumedEvidenceCallIdOrder.splice(idx, 1);
+  }
+}
+
 function recordSignalingIssue(error: unknown): void {
   const message = getSupabaseUserMessage(error);
   setSignalingIssue(message);
 }
 
 function createCallId(): string {
-  const c = globalThis.crypto;
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (c && typeof c.randomUUID === 'function') {
     return c.randomUUID();
   }
@@ -162,6 +172,7 @@ function cleanupCallRoomSubscription(): void {
 function setActiveCall(callId: string): void {
   activeCallId = callId;
   activeCallTerminalHandled = false;
+  clearConsumedEvidenceCallId(callId);
 }
 
 function clearActiveCall(): void {
@@ -417,6 +428,21 @@ export function startCallService(): void {
     });
     voipPushInviteUnsub = addVoipPushInviteListener(handleVoipPushInvite);
     callEvidenceUnsub = addCallEvidenceReadyListener((payload) => {
+      if (
+        payload.schemaVersion < supportedEvidenceSchemaMin ||
+        payload.schemaVersion > supportedEvidenceSchemaMax
+      ) {
+        console.warn(
+          `[callService] dropping unsupported call evidence schema v${payload.schemaVersion}`,
+        );
+        return;
+      }
+      if (!payload.callId || consumedEvidenceCallIds.has(payload.callId)) {
+        return;
+      }
+      // Keep JS-side dedupe even though native also fences emission.
+      // This protects against listener reattach/replay races during app lifecycle churn.
+      markEvidenceCallIdConsumed(payload.callId);
       publishCallEvidence(payload);
     });
   }
@@ -446,6 +472,8 @@ export function stopCallService(): void {
   localPeerId = null;
   setSignalingIssue(null);
   lastCallEvidence = null;
+  consumedEvidenceCallIds.clear();
+  consumedEvidenceCallIdOrder.length = 0;
   replaceSession(createIdleCallSessionSnapshot());
 }
 

@@ -34,6 +34,8 @@ export function MainTabs() {
     screenWidth - ISLAND_SIDE_INSET * 2,
   );
   const islandLeft = (screenWidth - islandWidth) / 2;
+  // TODO(audit): React Navigation requires option callbacks here for route-aware
+  // icons/background; keep as-is unless we move to a custom tabBar component.
 
   return (
     <Tab.Navigator

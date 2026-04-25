@@ -9,7 +9,6 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
     private static let eventVoipPushTokenUpdated = "onVoipPushTokenUpdated"
     private static let eventVoipPushInvite = "onVoipPushInvite"
     private static let eventCallEvidenceReady = "onCallEvidenceReady"
-    private var emittedEvidenceCallIds = Set<String>()
 
     override static func requiresMainQueueSetup() -> Bool {
         true
@@ -60,7 +59,9 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
         guard terminal else {
             return
         }
-        guard !emittedEvidenceCallIds.contains(callId) else {
+        // Mark-first avoids duplicate emits when multiple terminal snapshots arrive
+        // (e.g. ended + failed transitions or bridge listener churn).
+        guard CallManager.shared.markEvidenceReadyEmitted(callId: callId) else {
             return
         }
 
@@ -68,16 +69,17 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
         let payload =
             CallManager.shared.consumeEvidencePayloadForCallEnd(callId: callId, endedAtMs: endedAtMs) ??
             [
+                "schemaVersion": CallEvidenceStore.evidenceSchemaVersion,
                 "callId": callId,
                 "endedAtMs": endedAtMs,
                 "segments": [],
                 "textRiskEvents": [],
                 "aiTextMaxProb": snapshot.textAiProb,
                 "fraudMaxProb": snapshot.textFraudProb,
+                "textModelId": "",
+                "textModelLatencyMsP95Hint": 0,
                 "finalTextPoints": snapshot.textRiskPoints,
             ] as [String: Any]
-
-        emittedEvidenceCallIds.insert(callId)
         sendEvent(withName: Self.eventCallEvidenceReady, body: payload)
     }
 
