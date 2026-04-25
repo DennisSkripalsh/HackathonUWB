@@ -235,7 +235,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         activeCallUUID = action.callUUID
         syncIdentity(from: action.callUUID)
         applyState(.connecting)
-        action.fulfill(withDateConnected: Date())
+        action.fulfill(withDateStarted: Date())
         applyOutgoingConnectedIfNeeded()
         activateMediaShellFromCallKitIfReady()
     }
@@ -573,14 +573,14 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     }
 
     private static func routeHasExternalOutput(_ route: AVAudioSessionRouteDescription) -> Bool {
-        route.outputs.contains { output in
+        route.outputs.contains(where: { (output: AVAudioSessionPortDescription) in
             switch output.portType {
-            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .airPlay, .carAudio, .usbAudio, .lineOut, .hdmi, .displayPort:
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .airPlay, .carAudio, .usbAudio, .lineOut, .displayPort:
                 return true
             default:
                 return false
             }
-        }
+        })
     }
 
     private func logRouteDebug(
