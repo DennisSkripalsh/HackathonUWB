@@ -66,6 +66,9 @@ public final class AudioAnalyzer {
         let scoreThreshold: Int
         let scoreWindowMs: UInt64
         let emitEveryNChunks: Int
+        let detectorWindowSeconds: Double
+        let detectorMaxBufferedSamples: Int
+        let detectorScoreScale: Double
     }
 
     private let config = Config(
@@ -73,7 +76,10 @@ public final class AudioAnalyzer {
         maxWorkers: 2,
         scoreThreshold: 24,
         scoreWindowMs: 30_000,
-        emitEveryNChunks: 8
+        emitEveryNChunks: 8,
+        detectorWindowSeconds: 3.0,
+        detectorMaxBufferedSamples: 16_000 * 6,
+        detectorScoreScale: 10.0
     )
 
     private let stateQueue = DispatchQueue(label: "com.hackathon.audioanalyzer.state")
@@ -97,6 +103,13 @@ public final class AudioAnalyzer {
     private var scoreEngine: ScoreEngine
     private var analysisState: AnalysisState = .idle
 
+    // Layer 1 detector (ElevenLabs classifier). Buffers remote audio, flushes
+    // ~detectorWindowSeconds at a time, feeds a delta into the same ScoreEngine.
+    private let detector = AudioDetector()
+    private var detectorBuffer: [Float] = []
+    private var detectorBufferSampleRate: Int = 0
+    private var detectorInFlight = false
+
     private init() {
         self.scoreEngine = ScoreEngine(
             threshold: config.scoreThreshold,
@@ -113,7 +126,11 @@ public final class AudioAnalyzer {
             self.droppedChunks = 0
             self.processedChunks = 0
             self.analysisState = .idle
+            self.detectorBuffer.removeAll(keepingCapacity: false)
+            self.detectorBufferSampleRate = 0
+            self.detectorInFlight = false
             self.scoreEngine.reset()
+            self.detector.reset()
             self.emitUpdate(didTriggerAlertNow: false)
         }
     }
@@ -124,6 +141,7 @@ public final class AudioAnalyzer {
             if !value {
                 self.generation += 1
                 self.pendingChunks.removeAll(keepingCapacity: false)
+                self.detectorBuffer.removeAll(keepingCapacity: false)
                 self.analysisState = .idle
             }
             self.emitUpdate(didTriggerAlertNow: false)
@@ -201,6 +219,71 @@ public final class AudioAnalyzer {
                     didTriggerAlertNow: scoreSnapshot.didCrossThreshold
                 )
             }
+
+            self.appendToDetectorBuffer(chunk: chunk)
+            self.flushDetectorBufferIfReady(generation: entry.generation)
+        }
+    }
+
+    /// Caller must already be on `stateQueue`. Only remote audio is accumulated —
+    /// the local mic path is skipped per CLAUDE.md (caller's voice is the target).
+    private func appendToDetectorBuffer(chunk: AnalysisPCMChunk) {
+        guard chunk.source == .remote else { return }
+        guard chunk.sampleRateHz > 0 else { return }
+
+        if detectorBufferSampleRate != chunk.sampleRateHz {
+            detectorBuffer.removeAll(keepingCapacity: true)
+            detectorBufferSampleRate = chunk.sampleRateHz
+        }
+
+        detectorBuffer.reserveCapacity(detectorBuffer.count + chunk.samples.count)
+        for sample in chunk.samples {
+            detectorBuffer.append(Float(sample) / 32767.0)
+        }
+
+        if detectorBuffer.count > config.detectorMaxBufferedSamples {
+            let overflow = detectorBuffer.count - config.detectorMaxBufferedSamples
+            detectorBuffer.removeFirst(overflow)
+        }
+    }
+
+    /// Caller must already be on `stateQueue`.
+    private func flushDetectorBufferIfReady(generation: Int) {
+        guard !detectorInFlight else { return }
+        guard detectorBufferSampleRate > 0 else { return }
+
+        let needed = Int(Double(detectorBufferSampleRate) * config.detectorWindowSeconds)
+        guard needed > 0, detectorBuffer.count >= needed else { return }
+
+        let pcm = Array(detectorBuffer.prefix(needed))
+        detectorBuffer.removeFirst(needed)
+        let sampleRate = detectorBufferSampleRate
+        detectorInFlight = true
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            let result = await self.detector.analyze(pcm: pcm, sampleRate: sampleRate)
+            self.handleDetectorResult(result, generation: generation)
+        }
+    }
+
+    private func handleDetectorResult(_ result: DetectionResult, generation: Int) {
+        stateQueue.async {
+            self.detectorInFlight = false
+            guard generation == self.generation else { return }
+
+            let scaled = (result.riskScore * self.config.detectorScoreScale).rounded()
+            let delta = max(0, Int(scaled))
+            guard delta > 0 else { return }
+
+            let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+            let snapshot = self.scoreEngine.ingest(delta: delta, wallClockMs: nowMs)
+            self.emitUpdate(
+                rollingScore: snapshot.rollingScore,
+                threshold: snapshot.threshold,
+                alertTriggered: snapshot.alertTriggered,
+                didTriggerAlertNow: snapshot.didCrossThreshold
+            )
         }
     }
 
