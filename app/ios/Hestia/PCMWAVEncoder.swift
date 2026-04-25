@@ -1,6 +1,6 @@
 //
 //  PCMWAVEncoder.swift
-//  testProject2
+//  Hestia
 //
 //  Encodes mono Float32 PCM samples into a 16-bit PCM WAV blob suitable for
 //  multipart upload to the ElevenLabs classifier.
