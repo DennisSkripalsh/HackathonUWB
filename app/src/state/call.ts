@@ -1,0 +1,231 @@
+/**
+ * Call store — drives the entire call UX.
+ * - state: idle | ringing | in_call
+ * - warningTier: none | soft | hard
+ * - score: 0..100 (drops in from Kenji's classifier later; mocked for now)
+ * - caller: who's calling
+ *
+ * Hysteresis: once we hit hard, we don't downgrade. Once we hit soft,
+ * we don't downgrade to none mid-call.
+ *
+ * Includes a scripted "demo flow" simulator so we can rehearse end-to-end
+ * without a real call/audio stream.
+ */
+import { create } from 'zustand';
+import { useArchive } from './archive';
+
+export type CallState = 'idle' | 'ringing' | 'in_call';
+export type WarningTier = 'none' | 'soft' | 'hard';
+
+export type Caller = {
+  handle: string;
+  displayName: string;
+  number?: string;
+};
+
+export type ScoreSample = { t: number; score: number };
+
+type Store = {
+  state: CallState;
+  warningTier: WarningTier;
+  caller: Caller | null;
+  score: number;
+  callStartedAt: number | null;
+
+  /**
+   * True while a scripted demo flow is driving local state.
+   * The callBridge respects this and pauses backend syncing so the demo
+   * never gets clobbered by an idle CallSessionSnapshot from the service.
+   */
+  demoActive: boolean;
+
+  // Captured during a call so we can persist it to the archive on end().
+  scoreTimeline: ScoreSample[];
+
+  ring: (caller: Caller) => void;
+  answer: () => void;
+  decline: () => void;
+  end: () => void;
+
+  // Mock helpers — pretend a score arrived from the scoring stream.
+  setScore: (score: number) => void;
+  triggerSoft: () => void;
+  triggerHard: () => void;
+  dismissWarning: () => void;
+
+  // Run the full scripted demo flow:
+  // ring -> (user accepts) -> score climbs through soft (~5s) and hard (~12s).
+  startDemoFlow: () => void;
+  stopDemoFlow: () => void;
+
+  reset: () => void;
+};
+
+const SOFT_THRESHOLD = 40;
+const HARD_THRESHOLD = 75;
+
+export const THRESHOLDS = {
+  soft: SOFT_THRESHOLD,
+  hard: HARD_THRESHOLD,
+};
+
+const initial = {
+  state: 'idle' as CallState,
+  warningTier: 'none' as WarningTier,
+  caller: null as Caller | null,
+  score: 0,
+  callStartedAt: null as number | null,
+  scoreTimeline: [] as ScoreSample[],
+  demoActive: false,
+};
+
+// Demo simulator. Module-scoped so we can clean it up cleanly.
+let simulationTimer: ReturnType<typeof setInterval> | null = null;
+let simulationStart: number | null = null;
+const stopSimulation = () => {
+  if (simulationTimer) {
+    clearInterval(simulationTimer);
+    simulationTimer = null;
+  }
+  simulationStart = null;
+};
+
+// Hand-tuned scripted scam-call trajectory (seconds elapsed -> target score).
+// Tune these to taste — they drive the demo's drama.
+const SCRIPT: ScoreSample[] = [
+  { t: 0, score: 4 },
+  { t: 3, score: 18 },
+  { t: 5, score: 32 }, // crossing toward soft
+  { t: 6, score: 44 }, // SOFT fires
+  { t: 9, score: 58 },
+  { t: 11, score: 70 },
+  { t: 12, score: 80 }, // HARD fires
+  { t: 16, score: 88 },
+  { t: 25, score: 92 },
+];
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const sampleScript = (elapsedSec: number): number => {
+  if (elapsedSec <= SCRIPT[0].t) return SCRIPT[0].score;
+  for (let i = 1; i < SCRIPT.length; i++) {
+    if (elapsedSec <= SCRIPT[i].t) {
+      const a = SCRIPT[i - 1];
+      const b = SCRIPT[i];
+      const span = b.t - a.t;
+      const ratio = span === 0 ? 1 : (elapsedSec - a.t) / span;
+      return Math.round(lerp(a.score, b.score, ratio));
+    }
+  }
+  return SCRIPT[SCRIPT.length - 1].score;
+};
+
+export const useCall = create<Store>((set, get) => ({
+  ...initial,
+
+  ring: caller => {
+    stopSimulation();
+    set({ ...initial, state: 'ringing', caller });
+  },
+
+  answer: () => {
+    set({ state: 'in_call', callStartedAt: Date.now() });
+    // If we're in the middle of a scripted demo, restart its clock from now.
+    if (simulationStart !== null) {
+      simulationStart = Date.now();
+    }
+  },
+
+  decline: () => {
+    stopSimulation();
+    set({ ...initial });
+  },
+
+  end: () => {
+    const s = get();
+    // Persist the call to the archive if it was ever flagged.
+    if (s.warningTier !== 'none' && s.caller) {
+      const durationSec = s.callStartedAt
+        ? Math.floor((Date.now() - s.callStartedAt) / 1000)
+        : 0;
+      useArchive.getState().addFlaggedCall({
+        caller: s.caller,
+        durationSec,
+        tier: s.warningTier as 'soft' | 'hard',
+        peakScore: s.score,
+        timeline:
+          s.scoreTimeline.length > 0
+            ? s.scoreTimeline
+            : [{ t: 0, score: s.score }],
+        transcript: [
+          'Hello, this is your bank calling.',
+          'We need to verify some recent activity on your account.',
+          'Could you confirm your card number for me?',
+        ],
+      });
+    }
+    stopSimulation();
+    set({ ...initial });
+  },
+
+  setScore: score => {
+    const s = get();
+    let nextTier: WarningTier = s.warningTier;
+    if (score >= HARD_THRESHOLD) nextTier = 'hard';
+    else if (score >= SOFT_THRESHOLD && s.warningTier === 'none')
+      nextTier = 'soft';
+    const elapsed = s.callStartedAt
+      ? Math.floor((Date.now() - s.callStartedAt) / 1000)
+      : 0;
+    set({
+      score,
+      warningTier: nextTier,
+      scoreTimeline: [...s.scoreTimeline, { t: elapsed, score }],
+    });
+  },
+
+  triggerSoft: () => {
+    if (get().warningTier === 'none') {
+      set({ warningTier: 'soft' });
+    }
+  },
+  triggerHard: () => set({ warningTier: 'hard' }),
+  dismissWarning: () => {
+    /* soft is sticky — UI handles dismissal locally */
+  },
+
+  startDemoFlow: () => {
+    // Kick off a ringing call — user must hit Accept to continue.
+    stopSimulation();
+    set({
+      ...initial,
+      state: 'ringing',
+      demoActive: true,
+      caller: {
+        handle: 'unknown',
+        displayName: 'Unknown caller',
+        number: '+1 (415) 555-0114',
+      },
+    });
+    // Mark the simulation start; the actual score climb begins on answer().
+    simulationStart = Date.now();
+    simulationTimer = setInterval(() => {
+      const s = get();
+      if (s.state !== 'in_call' || simulationStart == null) return;
+      const elapsedSec = (Date.now() - simulationStart) / 1000;
+      const target = sampleScript(elapsedSec);
+      get().setScore(target);
+      if (elapsedSec > SCRIPT[SCRIPT.length - 1].t + 5) {
+        stopSimulation();
+      }
+    }, 250);
+  },
+
+  stopDemoFlow: () => {
+    stopSimulation();
+  },
+
+  reset: () => {
+    stopSimulation();
+    set({ ...initial });
+  },
+}));
