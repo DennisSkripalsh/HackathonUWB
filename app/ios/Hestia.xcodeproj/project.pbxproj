@@ -11,6 +11,7 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		8E96B0A821DB898CB887D472 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		A1B2C3D4E5F6A7B8C9D0E1F2 /* AudioAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6A7B8C9D0E1F3 /* AudioAnalyzer.swift */; };
 		A1B2C3D4E5F6A7B8C9D0E1F4 /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6A7B8C9D0E1F5 /* CallManager.swift */; };
 		A1B2C3D4E5F6A7B8C9D0E1F6 /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6A7B8C9D0E1F7 /* CallSession.swift */; };
@@ -21,6 +22,14 @@
 		A2B2C3D4E5F6A7B8C9D0E1F0 /* ScoreEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B2C3D4E5F6A7B8C9D0E1F1 /* ScoreEngine.swift */; };
 		A2B2C3D4E5F6A7B8C9D0E1F2 /* WebRTCAudioPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B2C3D4E5F6A7B8C9D0E1F3 /* WebRTCAudioPaths.swift */; };
 		A2B2C3D4E5F6A7B8C9D0E1F4 /* WebRTCManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B2C3D4E5F6A7B8C9D0E1F5 /* WebRTCManager.swift */; };
+		C3D4E5F6A7B8C9D0E1F20111 /* WhisperTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F20110 /* WhisperTranscriber.swift */; };
+		C3D4E5F6A7B8C9D0E1F20113 /* TranscriptionBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F20112 /* TranscriptionBuffer.swift */; };
+		C3D4E5F6A7B8C9D0E1F20115 /* Models in Resources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F20114 /* Models */; };
+		C3D4E5F6A7B8C9D0E1F20117 /* TextRiskClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F20116 /* TextRiskClassifier.swift */; };
+		C3D4E5F6A7B8C9D0E1F20119 /* FraudRuleEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F20118 /* FraudRuleEngine.swift */; };
+		C3D4E5F6A7B8C9D0E1F2011B /* TextRiskFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */; };
+		C3D4E5F6A7B8C9D0E1F2011D /* CallEvidenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */; };
+		C3D4E5F6A7B8C9D0E1F2011F /* TextPipelineRuntimeConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,7 +42,6 @@
 		5DCACB8F33CDC322A6C60F78 /* libPods-Hestia.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Hestia.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Hestia/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Hestia/LaunchScreen.storyboard; sourceTree = "<group>"; };
-		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		A1B2C3D4E5F6A7B8C9D0E1F3 /* AudioAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioAnalyzer.swift; path = Hestia/AudioAnalyzer.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E1F5 /* CallManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallManager.swift; path = Hestia/CallManager.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E1F7 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallSession.swift; path = Hestia/CallSession.swift; sourceTree = "<group>"; };
@@ -45,6 +53,15 @@
 		A2B2C3D4E5F6A7B8C9D0E1F3 /* WebRTCAudioPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WebRTCAudioPaths.swift; path = Hestia/WebRTCAudioPaths.swift; sourceTree = "<group>"; };
 		A2B2C3D4E5F6A7B8C9D0E1F5 /* WebRTCManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WebRTCManager.swift; path = Hestia/WebRTCManager.swift; sourceTree = "<group>"; };
 		A2B2C3D4E5F6A7B8C9D0E1F6 /* Hestia-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Hestia-Bridging-Header.h"; path = "Hestia/Hestia-Bridging-Header.h"; sourceTree = "<group>"; };
+		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		C3D4E5F6A7B8C9D0E1F20110 /* WhisperTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WhisperTranscriber.swift; path = Hestia/WhisperTranscriber.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F20112 /* TranscriptionBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TranscriptionBuffer.swift; path = Hestia/TranscriptionBuffer.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F20114 /* Models */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Models; path = Hestia/Models; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F20116 /* TextRiskClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TextRiskClassifier.swift; path = Hestia/TextRiskClassifier.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F20118 /* FraudRuleEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FraudRuleEngine.swift; path = Hestia/FraudRuleEngine.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TextRiskFusion.swift; path = Hestia/TextRiskFusion.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CallEvidenceStore.swift; path = Hestia/CallEvidenceStore.swift; sourceTree = "<group>"; };
+		C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TextPipelineRuntimeConfig.swift; path = Hestia/TextPipelineRuntimeConfig.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -66,6 +83,7 @@
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F3 /* AudioAnalyzer.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F5 /* CallManager.swift */,
+				C3D4E5F6A7B8C9D0E1F2011C /* CallEvidenceStore.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F7 /* CallSession.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F6 /* Hestia-Bridging-Header.h */,
 				A1B2C3D4E5F6A7B8C9D0E1F9 /* NativeBridge.swift */,
@@ -73,8 +91,15 @@
 				A1B2C3D4E5F6A7B8C9D0E1FD /* NotificationManager.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1FF /* PushKitManager.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F1 /* ScoreEngine.swift */,
+				C3D4E5F6A7B8C9D0E1F20118 /* FraudRuleEngine.swift */,
+				C3D4E5F6A7B8C9D0E1F20116 /* TextRiskClassifier.swift */,
+				C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */,
+				C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */,
+				C3D4E5F6A7B8C9D0E1F20112 /* TranscriptionBuffer.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F3 /* WebRTCAudioPaths.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F5 /* WebRTCManager.swift */,
+				C3D4E5F6A7B8C9D0E1F20110 /* WhisperTranscriber.swift */,
+				C3D4E5F6A7B8C9D0E1F20114 /* Models */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -191,6 +216,9 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
+				8E96B0A821DB898CB887D472 /* PrivacyInfo.xcprivacy in Resources */,
+				C3D4E5F6A7B8C9D0E1F20115 /* Models in Resources */,
+				8E96B0A821DB898CB887D472 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -279,14 +307,21 @@
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F2 /* AudioAnalyzer.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F4 /* CallManager.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F2011D /* CallEvidenceStore.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F6 /* CallSession.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F8 /* NativeBridge.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1FA /* NativeBridge.m in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1FC /* NotificationManager.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1FE /* PushKitManager.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F0 /* ScoreEngine.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F20119 /* FraudRuleEngine.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F20117 /* TextRiskClassifier.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F2011B /* TextRiskFusion.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F2011F /* TextPipelineRuntimeConfig.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F20113 /* TranscriptionBuffer.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F2 /* WebRTCAudioPaths.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F4 /* WebRTCManager.swift in Sources */,
+				C3D4E5F6A7B8C9D0E1F20111 /* WhisperTranscriber.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -313,12 +348,14 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.$(PRODUCT_NAME:rfc1034identifier)";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.dennisskripalsh.hestia";
 				PRODUCT_NAME = Hestia;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "Hestia/Hestia-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = RKCDFN2DT4;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -343,11 +380,13 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.$(PRODUCT_NAME:rfc1034identifier)";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.dennisskripalsh.hestia";
 				PRODUCT_NAME = Hestia;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OBJC_BRIDGING_HEADER = "Hestia/Hestia-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = RKCDFN2DT4;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -414,6 +453,10 @@
 				);
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(OTHER_CFLAGS)",
 					"-DFOLLY_NO_CONFIG",
@@ -421,8 +464,13 @@
 					"-DFOLLY_USE_LIBCPP=1",
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
+				USE_HERMES = true;
 			};
 			name = Debug;
 		};
@@ -479,6 +527,10 @@
 					"\"$(inherited)\"",
 				);
 				MTL_ENABLE_DEBUG_INFO = NO;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(OTHER_CFLAGS)",
 					"-DFOLLY_NO_CONFIG",
@@ -486,8 +538,12 @@
 					"-DFOLLY_USE_LIBCPP=1",
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
+				SWIFT_ENABLE_EXPLICIT_MODULES = NO;
+				USE_HERMES = true;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;

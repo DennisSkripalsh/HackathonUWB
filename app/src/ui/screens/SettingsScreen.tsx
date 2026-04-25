@@ -1,6 +1,8 @@
 /**
- * SettingsScreen — Demo controls live here so they're always reachable
- * without scrolling on the call-active Home tab.
+ * SettingsScreen — Demo controls + text-pipeline debug + sign out.
+ *
+ * Demo controls live here (not on Home) so the call-active surface stays
+ * uncluttered. Text-pipeline defaults card surfaces Kenji's pipeline knobs.
  *
  * Future: notification toggles, trusted contacts, sensitivity tuning, theme.
  */
@@ -14,6 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassButton, GlassCard } from '../../components/glass';
+import { textPipelineConfig } from '../../config/textPipeline';
 import { useCall, useSession } from '../../state';
 import { palette, spacing, typography } from '../../theme';
 
@@ -100,11 +103,22 @@ export function SettingsScreen() {
             </View>
           </GlassCard>
 
-          <Text style={styles.sectionLabel}>Coming soon</Text>
+          <Text style={styles.sectionLabel}>Text pipeline defaults</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
             <Text style={styles.placeholderBody}>
-              Notification preferences, trusted contacts, sensitivity tuning,
-              and theme. Ships in the post-hackathon build.
+              textPipelineEnabled:{' '}
+              {String(textPipelineConfig.textPipelineEnabled)}
+              {'\n'}
+              whisperModelVariant: {textPipelineConfig.whisperModelVariant}
+              {'\n'}
+              textAiWeight: {textPipelineConfig.textAiWeight.toFixed(2)}
+              {'\n'}
+              textFraudWeight: {textPipelineConfig.textFraudWeight.toFixed(2)}
+            </Text>
+            <Text style={[styles.placeholderBody, styles.placeholderHint]}>
+              Demo-safe preset: text lane is secondary to audio scoring and
+              should indicate a possible scam only when repeated suspicious
+              windows are present.
             </Text>
           </GlassCard>
 
@@ -179,6 +193,11 @@ const styles = StyleSheet.create({
   placeholderBody: {
     ...typography.body,
     color: palette.text[1],
+  },
+  placeholderHint: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginTop: spacing.md,
   },
   signOutWrap: {
     marginTop: spacing.lg,

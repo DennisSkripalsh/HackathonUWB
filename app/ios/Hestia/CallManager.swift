@@ -37,6 +37,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     private var outgoingPeerAccepted = false
     /// Deferred cleanup prevents terminal snapshots from lingering between call cycles.
     private var terminalResetWorkItem: DispatchWorkItem?
+    private let evidenceStore = CallEvidenceStore.shared
 
     private override init() {
         let configuration = CXProviderConfiguration(localizedName: "VoIP")
@@ -89,7 +90,17 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         score: Int,
         threshold: Int,
         analysisState: AnalysisState,
-        alertTriggered: Bool
+        alertTriggered: Bool,
+        lastTranscriptSnippet: String = "",
+        textAiProb: Double = 0,
+        textFraudProb: Double = 0,
+        textRiskPoints: Int = 0,
+        snippetStartMs: UInt64? = nil,
+        snippetEndMs: UInt64? = nil,
+        asrConfidence: Double = 0,
+        tokenCount: Int = 0,
+        ruleHits: [String] = [],
+        awardedTextDelta: Int = 0
     ) {
         let previousAlertTriggered = session.alertTriggered
         var next = session
@@ -97,7 +108,27 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.analysisThreshold = max(1, threshold)
         next.analysisState = analysisState
         next.alertTriggered = alertTriggered
+        next.lastTranscriptSnippet = lastTranscriptSnippet
+        next.textAiProb = max(0, min(1, textAiProb))
+        next.textFraudProb = max(0, min(1, textFraudProb))
+        next.textRiskPoints = max(0, textRiskPoints)
+        next.textRuleHits = ruleHits
         apply(next)
+        if !next.callId.isEmpty {
+            evidenceStore.recordAnalysisUpdate(
+                callId: next.callId,
+                snippetText: lastTranscriptSnippet,
+                snippetStartMs: snippetStartMs,
+                snippetEndMs: snippetEndMs,
+                asrConfidence: asrConfidence,
+                tokenCount: tokenCount,
+                aiTextProb: next.textAiProb,
+                fraudProb: next.textFraudProb,
+                textRiskPoints: next.textRiskPoints,
+                ruleHits: ruleHits,
+                awardedDelta: awardedTextDelta
+            )
+        }
         if !previousAlertTriggered && alertTriggered && !next.callId.isEmpty {
             let peerLabel = next.peerId.isEmpty ? "unknown peer" : next.peerId
             NotificationManager.shared.notifyThresholdCrossedIfNeeded(
@@ -128,7 +159,13 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.analysisScore = 0
         next.analysisThreshold = 24
         next.alertTriggered = false
+        next.lastTranscriptSnippet = ""
+        next.textAiProb = 0
+        next.textFraudProb = 0
+        next.textRiskPoints = 0
+        next.textRuleHits = []
         apply(next)
+        evidenceStore.beginCall(callId: next.callId)
 
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: handle)
@@ -164,7 +201,13 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.analysisScore = 0
         next.analysisThreshold = 24
         next.alertTriggered = false
+        next.lastTranscriptSnippet = ""
+        next.textAiProb = 0
+        next.textFraudProb = 0
+        next.textRiskPoints = 0
+        next.textRuleHits = []
         apply(next)
+        evidenceStore.beginCall(callId: next.callId)
 
         let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
         action.isVideo = false
@@ -235,7 +278,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         activeCallUUID = action.callUUID
         syncIdentity(from: action.callUUID)
         applyState(.connecting)
-        action.fulfill(withDateConnected: Date())
+        action.fulfill(withDateStarted: Date())
         applyOutgoingConnectedIfNeeded()
         activateMediaShellFromCallKitIfReady()
     }
@@ -360,9 +403,23 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
                 score: update.score,
                 threshold: update.threshold,
                 analysisState: update.state,
-                alertTriggered: update.alertTriggered
+                alertTriggered: update.alertTriggered,
+                lastTranscriptSnippet: update.lastTranscriptSnippet,
+                textAiProb: update.textAiProb,
+                textFraudProb: update.textFraudProb,
+                textRiskPoints: update.textRiskPoints,
+                snippetStartMs: update.lastSnippetStartMs,
+                snippetEndMs: update.lastSnippetEndMs,
+                asrConfidence: update.lastAsrConfidence,
+                tokenCount: update.lastTokenCount,
+                ruleHits: update.lastRuleHits,
+                awardedTextDelta: update.lastAwardedTextDelta
             )
         }
+    }
+
+    public func consumeEvidencePayloadForCallEnd(callId: String, endedAtMs: UInt64) -> [String: Any]? {
+        evidenceStore.consumeEvidencePayload(callId: callId, endedAtMs: endedAtMs)
     }
 
     // MARK: - Internals
@@ -446,6 +503,11 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.analysisScore = 0
         next.analysisThreshold = 24
         next.alertTriggered = false
+        next.lastTranscriptSnippet = ""
+        next.textAiProb = 0
+        next.textFraudProb = 0
+        next.textRiskPoints = 0
+        next.textRuleHits = []
         next.endedAt = Self.nowMillis()
         apply(next)
         activeCallUUID = nil
@@ -466,6 +528,11 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         next.analysisScore = 0
         next.analysisThreshold = 24
         next.alertTriggered = false
+        next.lastTranscriptSnippet = ""
+        next.textAiProb = 0
+        next.textFraudProb = 0
+        next.textRiskPoints = 0
+        next.textRuleHits = []
         apply(next)
         activeCallUUID = nil
         scheduleTerminalReset(forCallId: next.callId)
@@ -573,14 +640,14 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     }
 
     private static func routeHasExternalOutput(_ route: AVAudioSessionRouteDescription) -> Bool {
-        route.outputs.contains { output in
+        route.outputs.contains(where: { (output: AVAudioSessionPortDescription) in
             switch output.portType {
-            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .airPlay, .carAudio, .usbAudio, .lineOut, .hdmi, .displayPort:
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .airPlay, .carAudio, .usbAudio, .lineOut, .displayPort:
                 return true
             default:
                 return false
             }
-        }
+        })
     }
 
     private func logRouteDebug(

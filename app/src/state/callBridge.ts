@@ -4,6 +4,8 @@
  * Backend ownership stays exactly as their docs describe:
  *   - callService.ts owns Supabase signaling lifecycle + native bridge orchestration
  *   - CallSessionSnapshot is the canonical state object emitted by native CallKit / WebRTC
+ *   - Text-pipeline evidence is a separate evidence stream; we mirror it
+ *     into the archive entry on call end + cache it per call id.
  *
  * This module:
  *   1. Installs the service (`startCallService`) when a session handle exists
@@ -11,24 +13,31 @@
  *      lighter-weight `useCall` store so all our UI components keep working
  *   3. Maps their detailed CallState machine + score/threshold/alertTriggered
  *      into our simpler { state, warningTier } shape
- *   4. Auto-logs flagged calls into our archive store when a real call ends
- *   5. Provides `callActions` — the single place the UI dispatches from.
+ *   4. Subscribes to call-evidence updates from the text pipeline and
+ *      caches them per call id so they can be attached to the archive on end
+ *   5. Auto-logs flagged calls into our archive store when a real call ends
+ *   6. Adds an Android receive fallback so the IncomingCallScreen UI is
+ *      rehearsable on Android dev (no native CallKit module there)
+ *   7. Provides `callActions` — the single place the UI dispatches from.
  *      It routes to the backend during real calls and to our local zustand
  *      logic during scripted demos so both code paths share the same screens.
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   answerCall as svcAnswer,
   declineCall as svcDecline,
   endCall as svcEnd,
   configureCallSignaling,
+  getLastCallEvidence,
   placeOutgoingSignaledCall,
   setMuted as svcSetMuted,
   setSpeakerOn as svcSetSpeakerOn,
   startCallService,
   stopCallService,
+  subscribeToCallEvidence,
   subscribeToCallSession,
   subscribeToSignalingIssue,
+  type CallEvidencePayload,
 } from '../services/callService';
 import { joinInviteInbox } from '../services/signalingService';
 import { isNativeCallBridgeAvailable } from '../bridge/nativeCallBridge';
@@ -73,6 +82,7 @@ export function useCallBridge(): {
 } {
   const handle = useSession(s => s.handle);
   const lastSnapshotRef = useRef<CallSessionSnapshot | null>(null);
+  const evidenceByCallIdRef = useRef(new Map<string, CallEvidencePayload>());
   const issueRef = useRef<string | null>(null);
   const issueListenersRef = useRef(new Set<(v: string | null) => void>());
   const trigger = useTriggerSignalingRender(issueListenersRef);
@@ -112,13 +122,27 @@ export function useCallBridge(): {
           last.alertTriggered ||
           last.analysisScore >= Math.max(1, last.analysisThreshold * 0.5);
         if (wasFlagged) {
+          const evidence = evidenceByCallIdRef.current.get(last.callId);
+          const evidenceTranscript =
+            evidence?.segments
+              .map(segment => segment.text.trim())
+              .filter(line => line.length > 0) ?? [];
+          const transcript =
+            evidenceTranscript.length > 0
+              ? Array.from(new Set(evidenceTranscript)).slice(0, 8)
+              : last.lastTranscriptSnippet
+                ? [last.lastTranscriptSnippet]
+                : [];
           const tier: 'soft' | 'hard' =
             last.alertTriggered || last.analysisScore >= last.analysisThreshold
               ? 'hard'
               : 'soft';
           const startedAt = last.startedAt ?? Date.now();
           const endedAt = last.endedAt ?? Date.now();
-          useArchive.getState().addFlaggedCall({
+          const archive = useArchive.getState();
+          archive.addFlaggedCall({
+            callId: last.callId || undefined,
+            source: 'native',
             caller: {
               handle: last.peerId || 'unknown',
               displayName: last.peerId || 'Unknown caller',
@@ -128,7 +152,11 @@ export function useCallBridge(): {
             tier,
             peakScore: last.analysisScore,
             timeline: [{ t: 0, score: last.analysisScore }],
-            transcript: [],
+            transcript,
+            textRiskEvents: evidence?.textRiskEvents ?? [],
+            aiTextMaxProb: evidence?.aiTextMaxProb ?? last.textAiProb,
+            fraudMaxProb: evidence?.fraudMaxProb ?? last.textFraudProb,
+            finalTextPoints: evidence?.finalTextPoints ?? last.textRiskPoints,
           });
         }
       }
@@ -149,12 +177,28 @@ export function useCallBridge(): {
           : null,
         score: snap.analysisScore,
         callStartedAt: snap.startedAt,
+        textAiProb: snap.textAiProb,
+        textFraudProb: snap.textFraudProb,
+        textRiskPoints: snap.textRiskPoints,
+        lastTranscriptSnippet: snap.lastTranscriptSnippet,
+        textRuleHits: snap.textRuleHits,
       });
     });
 
     const unsubIssue = subscribeToSignalingIssue(issue => {
       issueRef.current = issue;
       trigger();
+    });
+
+    // Hydrate any pre-existing call evidence (covers the case where the
+    // text pipeline emitted before the bridge mounted).
+    const existingEvidence = getLastCallEvidence();
+    if (existingEvidence?.callId) {
+      evidenceByCallIdRef.current.set(existingEvidence.callId, existingEvidence);
+    }
+    const unsubEvidence = subscribeToCallEvidence(evidence => {
+      evidenceByCallIdRef.current.set(evidence.callId, evidence);
+      useArchive.getState().upsertEvidence(evidence.callId, evidence);
     });
 
     // ── Android (and any platform without the native CallKit/WebRTC
@@ -191,7 +235,9 @@ export function useCallBridge(): {
     return () => {
       unsubSession();
       unsubIssue();
+      unsubEvidence();
       inboxFallbackUnsub?.();
+      evidenceByCallIdRef.current.clear();
       stopCallService();
     };
   }, [handle, trigger]);
@@ -248,8 +294,6 @@ export const callActions = {
 };
 
 // ---- internal: tiny re-render trigger for the signaling-issue ref ----
-
-import { useState, useCallback } from 'react';
 
 function useTriggerSignalingRender(
   _ref: React.MutableRefObject<Set<(v: string | null) => void>>,

@@ -41,6 +41,11 @@ public enum CallSessionBridgeKeys {
     public static let analysisScore = "analysisScore"
     public static let analysisThreshold = "analysisThreshold"
     public static let alertTriggered = "alertTriggered"
+    public static let lastTranscriptSnippet = "lastTranscriptSnippet"
+    public static let textAiProb = "textAiProb"
+    public static let textFraudProb = "textFraudProb"
+    public static let textRiskPoints = "textRiskPoints"
+    public static let textRuleHits = "textRuleHits"
 }
 
 /// Canonical session snapshot shared with JS. Timestamps are Unix epoch milliseconds.
@@ -58,6 +63,11 @@ public struct CallSessionSnapshot: Codable, Equatable, Sendable {
     public var analysisScore: Int
     public var analysisThreshold: Int
     public var alertTriggered: Bool
+    public var lastTranscriptSnippet: String
+    public var textAiProb: Double
+    public var textFraudProb: Double
+    public var textRiskPoints: Int
+    public var textRuleHits: [String]
 
     public init(
         callId: String = "",
@@ -72,7 +82,12 @@ public struct CallSessionSnapshot: Codable, Equatable, Sendable {
         analysisState: AnalysisState = .idle,
         analysisScore: Int = 0,
         analysisThreshold: Int = 24,
-        alertTriggered: Bool = false
+        alertTriggered: Bool = false,
+        lastTranscriptSnippet: String = "",
+        textAiProb: Double = 0,
+        textFraudProb: Double = 0,
+        textRiskPoints: Int = 0,
+        textRuleHits: [String] = []
     ) {
         self.callId = callId
         self.direction = direction
@@ -87,6 +102,11 @@ public struct CallSessionSnapshot: Codable, Equatable, Sendable {
         self.analysisScore = analysisScore
         self.analysisThreshold = analysisThreshold
         self.alertTriggered = alertTriggered
+        self.lastTranscriptSnippet = lastTranscriptSnippet
+        self.textAiProb = textAiProb
+        self.textFraudProb = textFraudProb
+        self.textRiskPoints = textRiskPoints
+        self.textRuleHits = textRuleHits
     }
 
     public static var idle: CallSessionSnapshot { CallSessionSnapshot() }
@@ -109,6 +129,11 @@ extension CallSessionSnapshot {
             CallSessionBridgeKeys.analysisScore: analysisScore,
             CallSessionBridgeKeys.analysisThreshold: analysisThreshold,
             CallSessionBridgeKeys.alertTriggered: alertTriggered,
+            CallSessionBridgeKeys.lastTranscriptSnippet: lastTranscriptSnippet,
+            CallSessionBridgeKeys.textAiProb: textAiProb,
+            CallSessionBridgeKeys.textFraudProb: textFraudProb,
+            CallSessionBridgeKeys.textRiskPoints: textRiskPoints,
+            CallSessionBridgeKeys.textRuleHits: textRuleHits,
         ]
         dict[CallSessionBridgeKeys.startedAt] = startedAt.map { $0 } ?? NSNull()
         dict[CallSessionBridgeKeys.endedAt] = endedAt.map { $0 } ?? NSNull()
@@ -147,6 +172,11 @@ extension CallSessionSnapshot {
         analysisScore = Self.intValue(from: raw[CallSessionBridgeKeys.analysisScore])
         analysisThreshold = Self.intValue(from: raw[CallSessionBridgeKeys.analysisThreshold], fallback: 24)
         alertTriggered = raw[CallSessionBridgeKeys.alertTriggered] as? Bool ?? false
+        lastTranscriptSnippet = raw[CallSessionBridgeKeys.lastTranscriptSnippet] as? String ?? ""
+        textAiProb = Self.doubleValue(from: raw[CallSessionBridgeKeys.textAiProb], fallback: 0)
+        textFraudProb = Self.doubleValue(from: raw[CallSessionBridgeKeys.textFraudProb], fallback: 0)
+        textRiskPoints = Self.intValue(from: raw[CallSessionBridgeKeys.textRiskPoints], fallback: 0)
+        textRuleHits = Self.stringArrayValue(from: raw[CallSessionBridgeKeys.textRuleHits])
 
         startedAt = Self.optionalMillis(from: raw[CallSessionBridgeKeys.startedAt])
         endedAt = Self.optionalMillis(from: raw[CallSessionBridgeKeys.endedAt])
@@ -163,5 +193,16 @@ extension CallSessionSnapshot {
         if let i = value as? Int { return i }
         if let n = value as? NSNumber { return n.intValue }
         return fallback
+    }
+
+    private static func doubleValue(from value: Any?, fallback: Double = 0) -> Double {
+        if let d = value as? Double { return d }
+        if let n = value as? NSNumber { return n.doubleValue }
+        return fallback
+    }
+
+    private static func stringArrayValue(from value: Any?) -> [String] {
+        guard let arr = value as? [Any] else { return [] }
+        return arr.compactMap { $0 as? String }
     }
 }

@@ -8,6 +8,8 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
     private static let eventWebRtcLocalSignaling = "onWebRTCLocalSignaling"
     private static let eventVoipPushTokenUpdated = "onVoipPushTokenUpdated"
     private static let eventVoipPushInvite = "onVoipPushInvite"
+    private static let eventCallEvidenceReady = "onCallEvidenceReady"
+    private var emittedEvidenceCallIds = Set<String>()
 
     override static func requiresMainQueueSetup() -> Bool {
         true
@@ -19,6 +21,7 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
             Self.eventWebRtcLocalSignaling,
             Self.eventVoipPushTokenUpdated,
             Self.eventVoipPushInvite,
+            Self.eventCallEvidenceReady,
         ]
     }
 
@@ -30,7 +33,10 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
     }
 
     func sendCallSessionUpdated(_ snapshot: CallSessionSnapshot) {
-        sendEvent(withName: Self.eventSessionUpdated, body: snapshot.bridgeDictionary())
+        // Bridge payload includes canonical session fields, including text-risk additions.
+        let payload = snapshot.bridgeDictionary()
+        sendEvent(withName: Self.eventSessionUpdated, body: payload)
+        emitCallEvidenceIfNeeded(snapshot)
     }
 
     func sendWebRTCSignalingEnvelope(_ payload: [String: Any]) {
@@ -43,6 +49,36 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
 
     func sendVoipPushInvite(_ payload: [String: Any]) {
         sendEvent(withName: Self.eventVoipPushInvite, body: payload)
+    }
+
+    private func emitCallEvidenceIfNeeded(_ snapshot: CallSessionSnapshot) {
+        let callId = snapshot.callId
+        guard !callId.isEmpty else {
+            return
+        }
+        let terminal = snapshot.state == .ended || snapshot.state == .failed
+        guard terminal else {
+            return
+        }
+        guard !emittedEvidenceCallIds.contains(callId) else {
+            return
+        }
+
+        let endedAtMs = UInt64(max(0, snapshot.endedAt ?? Date().timeIntervalSince1970 * 1_000))
+        let payload =
+            CallManager.shared.consumeEvidencePayloadForCallEnd(callId: callId, endedAtMs: endedAtMs) ??
+            [
+                "callId": callId,
+                "endedAtMs": endedAtMs,
+                "segments": [],
+                "textRiskEvents": [],
+                "aiTextMaxProb": snapshot.textAiProb,
+                "fraudMaxProb": snapshot.textFraudProb,
+                "finalTextPoints": snapshot.textRiskPoints,
+            ] as [String: Any]
+
+        emittedEvidenceCallIds.insert(callId)
+        sendEvent(withName: Self.eventCallEvidenceReady, body: payload)
     }
 
     // MARK: - JS API (thin wrappers around `CallManager`)
@@ -121,6 +157,7 @@ class NativeBridge: RCTEventEmitter, CallKitEventSink, PushKitEventSink {
 
     @objc(getCallSession:reject:)
     func getCallSession(resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        // Keep JS parser contract in sync with `CallSessionBridgeKeys`.
         resolve(CallManager.shared.currentSessionSnapshot().bridgeDictionary())
     }
 

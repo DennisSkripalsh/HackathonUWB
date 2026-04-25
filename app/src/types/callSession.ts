@@ -36,6 +36,7 @@ export const CallKitNativeEventName = {
   WebRtcLocalSignaling: 'onWebRTCLocalSignaling',
   VoipPushTokenUpdated: 'onVoipPushTokenUpdated',
   VoipPushInvite: 'onVoipPushInvite',
+  CallEvidenceReady: 'onCallEvidenceReady',
 } as const;
 
 export type CallKitNativeEventName =
@@ -55,6 +56,11 @@ export const CallSessionBridgeKeys = {
   analysisScore: 'analysisScore',
   analysisThreshold: 'analysisThreshold',
   alertTriggered: 'alertTriggered',
+  lastTranscriptSnippet: 'lastTranscriptSnippet',
+  textAiProb: 'textAiProb',
+  textFraudProb: 'textFraudProb',
+  textRiskPoints: 'textRiskPoints',
+  textRuleHits: 'textRuleHits',
 } as const;
 
 export interface CallSessionSnapshot {
@@ -71,6 +77,11 @@ export interface CallSessionSnapshot {
   analysisScore: number;
   analysisThreshold: number;
   alertTriggered: boolean;
+  lastTranscriptSnippet: string;
+  textAiProb: number;
+  textFraudProb: number;
+  textRiskPoints: number;
+  textRuleHits: string[];
 }
 
 export function createIdleCallSessionSnapshot(
@@ -90,6 +101,11 @@ export function createIdleCallSessionSnapshot(
     analysisScore: 0,
     analysisThreshold: 24,
     alertTriggered: false,
+    lastTranscriptSnippet: '',
+    textAiProb: 0,
+    textFraudProb: 0,
+    textRiskPoints: 0,
+    textRuleHits: [],
   };
 }
 
@@ -110,21 +126,27 @@ function readFiniteNumber(value: unknown, fallback = 0): number {
 export function callSessionSnapshotFromBridge(
   raw: Record<string, unknown>,
 ): CallSessionSnapshot {
-  const callId = typeof raw.callId === 'string' ? raw.callId : '';
-  const peerId = typeof raw.peerId === 'string' ? raw.peerId : '';
-  const directionRaw = raw.direction;
+  const callId =
+    typeof raw[CallSessionBridgeKeys.callId] === 'string'
+      ? (raw[CallSessionBridgeKeys.callId] as string)
+      : '';
+  const peerId =
+    typeof raw[CallSessionBridgeKeys.peerId] === 'string'
+      ? (raw[CallSessionBridgeKeys.peerId] as string)
+      : '';
+  const directionRaw = raw[CallSessionBridgeKeys.direction];
   const direction =
     typeof directionRaw === 'string' && CALL_DIRECTION_SET.has(directionRaw)
       ? (directionRaw as CallDirection)
       : CallDirection.Incoming;
 
-  const stateRaw = raw.state;
+  const stateRaw = raw[CallSessionBridgeKeys.state];
   const state =
     typeof stateRaw === 'string' && CALL_STATE_SET.has(stateRaw)
       ? (stateRaw as CallState)
       : CallState.Idle;
 
-  const analysisRaw = raw.analysisState;
+  const analysisRaw = raw[CallSessionBridgeKeys.analysisState];
   const analysisState =
     typeof analysisRaw === 'string' && ANALYSIS_STATE_SET.has(analysisRaw)
       ? (analysisRaw as AnalysisState)
@@ -135,21 +157,36 @@ export function callSessionSnapshotFromBridge(
     peerId,
     direction,
     state,
-    hasConnectedMedia: Boolean(raw.hasConnectedMedia),
-    isMuted: Boolean(raw.isMuted),
-    isSpeakerOn: Boolean(raw.isSpeakerOn),
-    startedAt: readOptionalMillis(raw.startedAt),
-    endedAt: readOptionalMillis(raw.endedAt),
+    hasConnectedMedia: Boolean(raw[CallSessionBridgeKeys.hasConnectedMedia]),
+    isMuted: Boolean(raw[CallSessionBridgeKeys.isMuted]),
+    isSpeakerOn: Boolean(raw[CallSessionBridgeKeys.isSpeakerOn]),
+    startedAt: readOptionalMillis(raw[CallSessionBridgeKeys.startedAt]),
+    endedAt: readOptionalMillis(raw[CallSessionBridgeKeys.endedAt]),
     analysisState,
-    analysisScore: readFiniteNumber(raw.analysisScore),
-    analysisThreshold: readFiniteNumber(raw.analysisThreshold, 24),
-    alertTriggered: Boolean(raw.alertTriggered),
+    analysisScore: readFiniteNumber(raw[CallSessionBridgeKeys.analysisScore]),
+    analysisThreshold: readFiniteNumber(
+      raw[CallSessionBridgeKeys.analysisThreshold],
+      24,
+    ),
+    alertTriggered: Boolean(raw[CallSessionBridgeKeys.alertTriggered]),
+    lastTranscriptSnippet:
+      typeof raw[CallSessionBridgeKeys.lastTranscriptSnippet] === 'string'
+        ? (raw[CallSessionBridgeKeys.lastTranscriptSnippet] as string)
+        : '',
+    textAiProb: readFiniteNumber(raw[CallSessionBridgeKeys.textAiProb], 0),
+    textFraudProb: readFiniteNumber(raw[CallSessionBridgeKeys.textFraudProb], 0),
+    textRiskPoints: readFiniteNumber(raw[CallSessionBridgeKeys.textRiskPoints], 0),
+    textRuleHits: Array.isArray(raw[CallSessionBridgeKeys.textRuleHits])
+      ? (raw[CallSessionBridgeKeys.textRuleHits] as unknown[]).filter(
+          (it): it is string => typeof it === 'string',
+        )
+      : [],
   };
 }
 
 export function callSessionSnapshotToBridge(
   snapshot: CallSessionSnapshot,
-): Record<string, string | number | boolean | null> {
+): Record<string, string | number | boolean | null | string[]> {
   return {
     [CallSessionBridgeKeys.callId]: snapshot.callId,
     [CallSessionBridgeKeys.direction]: snapshot.direction,
@@ -164,5 +201,10 @@ export function callSessionSnapshotToBridge(
     [CallSessionBridgeKeys.analysisScore]: snapshot.analysisScore,
     [CallSessionBridgeKeys.analysisThreshold]: snapshot.analysisThreshold,
     [CallSessionBridgeKeys.alertTriggered]: snapshot.alertTriggered,
+    [CallSessionBridgeKeys.lastTranscriptSnippet]: snapshot.lastTranscriptSnippet,
+    [CallSessionBridgeKeys.textAiProb]: snapshot.textAiProb,
+    [CallSessionBridgeKeys.textFraudProb]: snapshot.textFraudProb,
+    [CallSessionBridgeKeys.textRiskPoints]: snapshot.textRiskPoints,
+    [CallSessionBridgeKeys.textRuleHits]: snapshot.textRuleHits,
   };
 }

@@ -31,6 +31,11 @@ type Store = {
   caller: Caller | null;
   score: number;
   callStartedAt: number | null;
+  textAiProb: number;
+  textFraudProb: number;
+  textRiskPoints: number;
+  lastTranscriptSnippet: string;
+  textRuleHits: string[];
 
   /**
    * True while a scripted demo flow is driving local state.
@@ -75,6 +80,11 @@ const initial = {
   caller: null as Caller | null,
   score: 0,
   callStartedAt: null as number | null,
+  textAiProb: 0,
+  textFraudProb: 0,
+  textRiskPoints: 0,
+  lastTranscriptSnippet: '',
+  textRuleHits: [] as string[],
   scoreTimeline: [] as ScoreSample[],
   demoActive: false,
 };
