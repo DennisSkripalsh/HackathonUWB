@@ -1,5 +1,9 @@
 # HackathonUWB
 
+## Source of Truth
+
+All active implementation work lands in `app/`. Root-level duplicate trees (`src/`, `ios/`) are not modified for active feature delivery.
+
 VoIP integration work is driven by **`CALLKIT_WEBRTC_VOIP_INTEGRATION_PLAN.md`** (CallKit presentation, WebRTC media, RN UI mirroring).
 
 **Status:** [`CALLKIT_WEBRTC_STATUS.md`](./CALLKIT_WEBRTC_STATUS.md) — what is implemented vs stubbed.

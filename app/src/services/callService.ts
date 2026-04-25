@@ -1,4 +1,5 @@
 import {
+  addCallEvidenceReadyListener,
   addCallSessionListener,
   addVoipPushInviteListener,
   addVoipPushTokenListener,
@@ -50,10 +51,34 @@ let callRoomUnsub: (() => void) | null = null;
 let webRtcLocalUnsub: (() => void) | null = null;
 let voipPushInviteUnsub: (() => void) | null = null;
 let voipPushTokenUnsub: (() => void) | null = null;
+let callEvidenceUnsub: (() => void) | null = null;
 let activeCallId: string | null = null;
 let activeCallTerminalHandled = false;
 let lastSignalingIssue: string | null = null;
 const signalingIssueSubscribers = new Set<(issue: string | null) => void>();
+export type CallEvidencePayload = {
+  callId: string;
+  endedAtMs: number;
+  segments: Array<{
+    startMs: number;
+    endMs: number;
+    text: string;
+    asrConfidence: number;
+    tokenCount: number;
+  }>;
+  textRiskEvents: Array<{
+    timestampMs: number;
+    aiTextProb: number;
+    fraudProb: number;
+    ruleHits: string[];
+    awardedPoints: number;
+  }>;
+  aiTextMaxProb: number;
+  fraudMaxProb: number;
+  finalTextPoints: number;
+};
+let lastCallEvidence: CallEvidencePayload | null = null;
+const callEvidenceSubscribers = new Set<(evidence: CallEvidencePayload) => void>();
 let appStateSubscription: { remove(): void } | null = null;
 
 function notifySignalingIssueSubscribers(): void {
@@ -69,6 +94,13 @@ function setSignalingIssue(issue: string | null): void {
   }
   lastSignalingIssue = issue;
   notifySignalingIssueSubscribers();
+}
+
+function publishCallEvidence(evidence: CallEvidencePayload): void {
+  lastCallEvidence = evidence;
+  callEvidenceSubscribers.forEach((fn) => {
+    fn(evidence);
+  });
 }
 
 function recordSignalingIssue(error: unknown): void {
@@ -301,6 +333,35 @@ export function getCallSessionSnapshot(): CallSessionSnapshot {
   return canonicalSession;
 }
 
+export function getCurrentTextRiskMetrics(): {
+  lastTranscriptSnippet: string;
+  textAiProb: number;
+  textFraudProb: number;
+  textRiskPoints: number;
+  textRuleHits: string[];
+} {
+  return {
+    lastTranscriptSnippet: canonicalSession.lastTranscriptSnippet,
+    textAiProb: canonicalSession.textAiProb,
+    textFraudProb: canonicalSession.textFraudProb,
+    textRiskPoints: canonicalSession.textRiskPoints,
+    textRuleHits: canonicalSession.textRuleHits,
+  };
+}
+
+export function getLastCallEvidence(): CallEvidencePayload | null {
+  return lastCallEvidence;
+}
+
+export function subscribeToCallEvidence(
+  listener: (evidence: CallEvidencePayload) => void,
+): () => void {
+  callEvidenceSubscribers.add(listener);
+  return () => {
+    callEvidenceSubscribers.delete(listener);
+  };
+}
+
 export function subscribeToSignalingIssue(
   listener: (issue: string | null) => void,
 ): () => void {
@@ -349,6 +410,9 @@ export function startCallService(): void {
       }
     });
     voipPushInviteUnsub = addVoipPushInviteListener(handleVoipPushInvite);
+    callEvidenceUnsub = addCallEvidenceReadyListener((payload) => {
+      publishCallEvidence(payload);
+    });
   }
 }
 
@@ -366,6 +430,8 @@ export function stopCallService(): void {
   voipPushInviteUnsub = null;
   voipPushTokenUnsub?.();
   voipPushTokenUnsub = null;
+  callEvidenceUnsub?.();
+  callEvidenceUnsub = null;
   appStateSubscription?.remove();
   appStateSubscription = null;
   cleanupCallRoomSubscription();
@@ -373,6 +439,7 @@ export function stopCallService(): void {
   clearActiveCall();
   localPeerId = null;
   setSignalingIssue(null);
+  lastCallEvidence = null;
   replaceSession(createIdleCallSessionSnapshot());
 }
 

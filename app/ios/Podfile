@@ -17,6 +17,17 @@ end
 target 'Hestia' do
   config = use_native_modules!
 
+  # Phase 1 (Whisper): optional CocoaPods wiring for a vendored whisper.cpp checkout.
+  # Expected local path (submodule/vendor drop):
+  #   app/vendor/whisper.cpp/whisper.cpp.podspec
+  whisper_cpp_local_path = File.expand_path('../vendor/whisper.cpp', __dir__)
+  whisper_cpp_podspec = File.join(whisper_cpp_local_path, 'whisper.cpp.podspec')
+  if File.exist?(whisper_cpp_podspec)
+    pod 'whisper.cpp', :path => whisper_cpp_local_path
+  else
+    Pod::UI.puts '[Whisper] vendor/whisper.cpp not found yet; skipping pod. Add model + vendor checkout to enable native decode.'
+  end
+
   use_react_native!(
     :path => config[:reactNativePath],
     # An absolute path to your application root.

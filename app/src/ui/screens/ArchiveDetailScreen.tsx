@@ -41,9 +41,14 @@ export function ArchiveDetailScreen() {
   }
 
   const tierColor = call.tier === 'hard' ? palette.warn.hard : palette.warn.soft;
-  const tierLabel = call.tier === 'hard' ? 'Scam' : 'Caution';
+  const tierLabel = call.tier === 'hard' ? 'Possible scam' : 'Caution';
   const mm = String(Math.floor(call.durationSec / 60)).padStart(2, '0');
   const ss = String(call.durationSec % 60).padStart(2, '0');
+  const aiRiskPct = Math.round((call.aiTextMaxProb ?? 0) * 100);
+  const fraudRiskPct = Math.round((call.fraudMaxProb ?? 0) * 100);
+  const mergedRuleHits = Array.from(
+    new Set((call.textRiskEvents ?? []).flatMap((event) => event.ruleHits)),
+  );
 
   return (
     <View style={styles.bg}>
@@ -101,27 +106,47 @@ export function ArchiveDetailScreen() {
 
           <Text style={styles.sectionLabel}>Transcript snippets</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
-            {call.transcript.map((line, i) => (
-              <View key={i} style={styles.transcriptRow}>
-                <Text style={styles.transcriptIndex}>{i + 1}</Text>
-                <Text style={styles.transcriptText}>{line}</Text>
-              </View>
-            ))}
+            {call.transcript.length > 0 ? (
+              call.transcript.map((line, i) => (
+                <View key={i} style={styles.transcriptRow}>
+                  <Text style={styles.transcriptIndex}>{i + 1}</Text>
+                  <Text style={styles.transcriptText}>{line}</Text>
+                </View>
+              ))
+            ) : (
+              <Text style={styles.emptyTimeline}>No transcript evidence captured.</Text>
+            )}
           </GlassCard>
 
-          <Text style={styles.sectionLabel}>Why this was flagged</Text>
+          <Text style={styles.sectionLabel}>Text risk evidence</Text>
           <GlassCard intensity="soft" padding="lg" radius="lg">
-            {[
-              { name: 'Synthetic voice signature', weight: '+34' },
-              { name: 'Urgency / pressure cues', weight: '+18' },
-              { name: 'Payment / credential request', weight: '+22' },
-              { name: 'Impersonation pattern', weight: '+13' },
-            ].map((f, i) => (
-              <View key={i} style={styles.flagRow}>
+            <Text style={styles.riskSummary}>
+              AI text risk {aiRiskPct}% · fraud risk {fraudRiskPct}% · text points{' '}
+              {call.finalTextPoints ?? 0}
+            </Text>
+            <Text style={styles.cautiousCopy}>
+              These indicators suggest a possible scam pattern and should be
+              reviewed with caution.
+            </Text>
+            <View style={styles.chipWrap}>
+              {(mergedRuleHits.length > 0 ? mergedRuleHits : ['no_rule_hits']).map(
+                chip => (
+                  <View key={chip} style={styles.ruleChip}>
+                    <Text style={styles.ruleChipText}>{chip}</Text>
+                  </View>
+                ),
+              )}
+            </View>
+            {(call.textRiskEvents ?? []).slice(0, 6).map((event, i) => (
+              <View key={`${event.timestampMs}-${i}`} style={styles.flagRow}>
                 <Text style={styles.flagDot}>●</Text>
-                <Text style={styles.flagName}>{f.name}</Text>
+                <Text style={styles.flagName}>
+                  t+{Math.max(0, Math.floor(event.timestampMs / 1000))}s · ai{' '}
+                  {Math.round(event.aiTextProb * 100)}% · fraud{' '}
+                  {Math.round(event.fraudProb * 100)}%
+                </Text>
                 <Text style={[styles.flagWeight, { color: tierColor }]}>
-                  {f.weight}
+                  +{event.awardedPoints}
                 </Text>
               </View>
             ))}
@@ -345,6 +370,34 @@ const styles = StyleSheet.create({
   flagWeight: {
     ...typography.bodyStrong,
     fontVariant: ['tabular-nums'],
+  },
+  riskSummary: {
+    ...typography.bodyStrong,
+    color: palette.text[0],
+    marginBottom: spacing.xs,
+  },
+  cautiousCopy: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginBottom: spacing.sm,
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  ruleChip: {
+    borderWidth: 1,
+    borderColor: palette.hairline,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    backgroundColor: palette.surface[2],
+  },
+  ruleChipText: {
+    ...typography.micro,
+    color: palette.text[1],
   },
   missing: {
     ...typography.body,

@@ -8,22 +8,52 @@ import { create } from 'zustand';
 import type { Caller, WarningTier } from './call';
 
 export type ScoreSample = { t: number; score: number };
+export type TextRiskEvent = {
+  timestampMs: number;
+  aiTextProb: number;
+  fraudProb: number;
+  ruleHits: string[];
+  awardedPoints: number;
+};
+
+export type FlaggedCallEvidence = {
+  callId: string;
+  endedAtMs: number;
+  segments: Array<{
+    startMs: number;
+    endMs: number;
+    text: string;
+    asrConfidence: number;
+    tokenCount: number;
+  }>;
+  textRiskEvents: TextRiskEvent[];
+  aiTextMaxProb: number;
+  fraudMaxProb: number;
+  finalTextPoints: number;
+};
 
 export type FlaggedCall = {
   id: string;
+  callId?: string;
+  source?: 'seed' | 'native';
   caller: Caller;
   date: string; // human-readable (e.g. "Today, 2:14 PM")
   durationSec: number;
   tier: Exclude<WarningTier, 'none'>;
   peakScore: number;
   timeline: ScoreSample[];
-  // Mocked transcript snippets — replaced by real STT later.
+  // Seed calls contain mocked transcript. Real native calls are evidence-backed.
   transcript: string[];
+  textRiskEvents?: TextRiskEvent[];
+  aiTextMaxProb?: number;
+  fraudMaxProb?: number;
+  finalTextPoints?: number;
 };
 
 type Store = {
   flaggedCalls: FlaggedCall[];
   addFlaggedCall: (entry: Omit<FlaggedCall, 'id' | 'date'>) => void;
+  upsertEvidence: (callId: string, evidence: FlaggedCallEvidence) => void;
   clear: () => void;
   getById: (id: string) => FlaggedCall | undefined;
 };
@@ -44,6 +74,7 @@ const formatDate = (d: Date) => {
 const seed: FlaggedCall[] = [
   {
     id: 'seed-1',
+    source: 'seed',
     caller: {
       handle: 'unknown',
       displayName: 'IRS Refund Dept.',
@@ -68,6 +99,7 @@ const seed: FlaggedCall[] = [
   },
   {
     id: 'seed-2',
+    source: 'seed',
     caller: {
       handle: 'unknown',
       displayName: 'Unknown',
@@ -90,14 +122,84 @@ const seed: FlaggedCall[] = [
   },
 ];
 
+function isSeedEntry(call: FlaggedCall): boolean {
+  return call.source === 'seed' || call.id.startsWith('seed-');
+}
+
+function transcriptFromEvidence(evidence: FlaggedCallEvidence): string[] {
+  const lines = evidence.segments
+    .map((segment) => segment.text.trim())
+    .filter((line) => line.length > 0);
+  return Array.from(new Set(lines)).slice(0, 8);
+}
+
 export const useArchive = create<Store>((set, get) => ({
   flaggedCalls: seed,
   addFlaggedCall: entry => {
-    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const id =
+      entry.callId && entry.callId.trim().length > 0
+        ? `call-${entry.callId}`
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const date = formatDate(new Date());
     set(s => ({
-      flaggedCalls: [{ ...entry, id, date }, ...s.flaggedCalls],
+      flaggedCalls: [
+        { ...entry, source: entry.source ?? 'native', id, date },
+        ...(s.flaggedCalls.every(isSeedEntry)
+          ? []
+          : s.flaggedCalls.filter(c => c.id !== id)),
+      ],
     }));
+  },
+  upsertEvidence: (callId, evidence) => {
+    if (!callId) return;
+    set(s => {
+      const transcript = transcriptFromEvidence(evidence);
+      let didUpdateExisting = false;
+      const updated = s.flaggedCalls.map(call => {
+        if (call.callId !== callId && call.id !== `call-${callId}`) {
+          return call;
+        }
+        didUpdateExisting = true;
+        return {
+          ...call,
+          source: 'native',
+          callId,
+          transcript: transcript.length > 0 ? transcript : call.transcript,
+          textRiskEvents: evidence.textRiskEvents,
+          aiTextMaxProb: evidence.aiTextMaxProb,
+          fraudMaxProb: evidence.fraudMaxProb,
+          finalTextPoints: evidence.finalTextPoints,
+        };
+      });
+      if (didUpdateExisting) {
+        return { flaggedCalls: updated };
+      }
+      return {
+        flaggedCalls: [
+          {
+            id: `call-${callId}`,
+            callId,
+            source: 'native',
+            caller: {
+              handle: 'unknown',
+              displayName: 'Unknown caller',
+              number: '',
+            },
+            date: formatDate(new Date(evidence.endedAtMs)),
+            durationSec: 0,
+            tier: evidence.finalTextPoints > 0 ? 'soft' : 'hard',
+            peakScore: 0,
+            timeline: [],
+            transcript,
+            textRiskEvents: evidence.textRiskEvents,
+            aiTextMaxProb: evidence.aiTextMaxProb,
+            fraudMaxProb: evidence.fraudMaxProb,
+            finalTextPoints: evidence.finalTextPoints,
+          },
+          ...(s.flaggedCalls.every(isSeedEntry) ? [] : s.flaggedCalls),
+        ],
+      };
+    });
   },
   clear: () => set({ flaggedCalls: [] }),
   getById: id => get().flaggedCalls.find(c => c.id === id),

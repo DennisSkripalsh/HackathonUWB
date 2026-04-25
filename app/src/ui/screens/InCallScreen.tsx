@@ -39,6 +39,10 @@ export function InCallScreen() {
   const warningTier = useCall(s => s.warningTier);
   const callStartedAt = useCall(s => s.callStartedAt);
   const score = useCall(s => s.score);
+  const textAiProb = useCall(s => s.textAiProb);
+  const textFraudProb = useCall(s => s.textFraudProb);
+  const textRuleHits = useCall(s => s.textRuleHits);
+  const textRiskPoints = useCall(s => s.textRiskPoints);
   const end = () => {
     void callActions.end();
   };
@@ -96,6 +100,24 @@ export function InCallScreen() {
             <View style={[styles.dot, { backgroundColor: tierGlow }]} />
             <Text style={styles.elapsed}>{elapsed}</Text>
             <Text style={styles.scoreLabel}>· score {score}</Text>
+          </View>
+          <View style={styles.textRiskWrap}>
+            <Text style={styles.textRiskLine}>
+              AI text risk {Math.round(textAiProb * 100)}% · fraud risk{' '}
+              {Math.round(textFraudProb * 100)}% · points {textRiskPoints}
+            </Text>
+            <Text style={styles.textRiskHint}>
+              Text indicators suggest a possible scam pattern.
+            </Text>
+            <View style={styles.ruleChipRow}>
+              {(textRuleHits.length > 0 ? textRuleHits : ['no_rule_hits']).map(
+                chip => (
+                  <View key={chip} style={styles.ruleChip}>
+                    <Text style={styles.ruleChipText}>{chip}</Text>
+                  </View>
+                ),
+              )}
+            </View>
           </View>
         </View>
 
@@ -222,6 +244,39 @@ const styles = StyleSheet.create({
     color: palette.text[2],
     marginLeft: spacing.xs,
     fontVariant: ['tabular-nums'],
+  },
+  textRiskWrap: {
+    marginTop: spacing.sm,
+    alignItems: 'center',
+    gap: spacing.xxs,
+  },
+  textRiskLine: {
+    ...typography.caption,
+    color: palette.text[1],
+    fontVariant: ['tabular-nums'],
+  },
+  textRiskHint: {
+    ...typography.micro,
+    color: palette.text[2],
+    textAlign: 'center',
+  },
+  ruleChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  ruleChip: {
+    borderWidth: 1,
+    borderColor: palette.hairline,
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    backgroundColor: palette.surface[1],
+  },
+  ruleChipText: {
+    ...typography.micro,
+    color: palette.text[1],
   },
   demoWrap: {
     flex: 1,
