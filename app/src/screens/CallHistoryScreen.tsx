@@ -1,24 +1,35 @@
 import React from 'react';
 import { View, Text, FlatList, StyleSheet } from 'react-native';
-import { useCall, type CallRecord } from '../context/CallContext';
 
-export function CallHistoryScreen() {
-  const { callHistory } = useCall();
+export type CallHistoryEntry = {
+  callId: string;
+  peerId: string;
+  direction: string;
+  finalScore: number;
+  alertTriggered: boolean;
+  endedAt: number;
+};
 
-  const renderItem = ({ item }: { item: CallRecord }) => (
+type Props = {
+  history: CallHistoryEntry[];
+};
+
+export function CallHistoryScreen({ history }: Props): React.ReactElement {
+  const renderItem = ({ item }: { item: CallHistoryEntry }) => (
     <View style={styles.row}>
       <View style={styles.rowLeft}>
-        <Text style={styles.callerName}>{item.callerName}</Text>
+        <Text style={styles.callerName}>{item.peerId || 'Unknown'}</Text>
         <Text style={styles.timestamp}>
-          {new Date(item.startTime).toLocaleTimeString()}
+          {new Date(item.endedAt).toLocaleTimeString()}
         </Text>
+        <Text style={styles.direction}>{item.direction}</Text>
       </View>
       <View style={styles.rowRight}>
         <Text
-          style={[styles.score, item.aiDetected && styles.scoreAlert]}>
+          style={[styles.score, item.alertTriggered && styles.scoreAlert]}>
           {item.finalScore}
         </Text>
-        {item.aiDetected && <Text style={styles.aiTag}>AI</Text>}
+        {item.alertTriggered && <Text style={styles.aiTag}>AI</Text>}
       </View>
     </View>
   );
@@ -26,12 +37,12 @@ export function CallHistoryScreen() {
   return (
     <View style={styles.container}>
       <Text style={styles.title}>Call History</Text>
-      {callHistory.length === 0 ? (
+      {history.length === 0 ? (
         <Text style={styles.empty}>No calls yet</Text>
       ) : (
         <FlatList
-          data={callHistory}
-          keyExtractor={(item) => item.id}
+          data={history}
+          keyExtractor={(item) => item.callId}
           renderItem={renderItem}
           contentContainerStyle={styles.list}
         />
@@ -76,6 +87,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#888',
     marginTop: 2,
+  },
+  direction: {
+    fontSize: 11,
+    color: '#666',
+    marginTop: 2,
+    textTransform: 'capitalize',
   },
   score: {
     fontSize: 20,

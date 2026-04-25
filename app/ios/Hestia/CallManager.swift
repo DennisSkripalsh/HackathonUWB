@@ -1,0 +1,641 @@
+import AVFoundation
+import CallKit
+import Foundation
+
+/// Receives canonical `CallSessionSnapshot` updates for forwarding to React Native (or tests).
+public protocol CallKitEventSink: AnyObject {
+    func sendCallSessionUpdated(_ snapshot: CallSessionSnapshot)
+    /// Local WebRTC SDP / ICE to publish on `call:{callId}` via JS (`onWebRTCLocalSignaling`).
+    func sendWebRTCSignalingEnvelope(_ payload: [String: Any])
+}
+
+public extension CallKitEventSink {
+    func sendWebRTCSignalingEnvelope(_ payload: [String: Any]) {
+        _ = payload
+    }
+}
+
+/// **CallKit** = native call presentation + audio session callbacks. **WebRTC** = media shell lifecycle coordinated here (activate on answer/connected, teardown on end). SDP/ICE/signaling live outside this type per `CALLKIT_WEBRTC_VOIP_INTEGRATION_PLAN.md` (JS + `WebRTCManager`).
+public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDelegate, AudioAnalyzerDelegate {
+    public static let shared = CallManager()
+
+    public weak var eventSink: CallKitEventSink?
+
+    private let provider: CXProvider
+    private let callController = CXCallController()
+
+    private var session = CallSessionSnapshot.idle
+    private var activeCallUUID: UUID?
+
+    /// Avoids double-building the peer connection for the same `callId` when both `didActivate` and answer fire.
+    private var mediaShellBoundCallId: String?
+    private var audioRouteObserver: NSObjectProtocol?
+    private var isAudioSessionActive = false
+    private var preferredSpeakerOn = false
+    private var lastRouteLogSignature: String?
+    /// Outgoing offerer flow is gated until remote publishes `call.accepted`.
+    private var outgoingPeerAccepted = false
+    /// Deferred cleanup prevents terminal snapshots from lingering between call cycles.
+    private var terminalResetWorkItem: DispatchWorkItem?
+
+    private override init() {
+        let configuration = CXProviderConfiguration(localizedName: "VoIP")
+        configuration.supportsVideo = false
+        configuration.maximumCallsPerCallGroup = 1
+        configuration.maximumCallGroups = 1
+        configuration.supportedHandleTypes = [.generic, .phoneNumber]
+
+        provider = CXProvider(configuration: configuration)
+        super.init()
+        provider.setDelegate(self, queue: .main)
+        WebRTCManager.shared.delegate = self
+        AudioAnalyzer.shared.delegate = self
+        audioRouteObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            self?.handleAudioRouteDidChange(notification)
+        }
+    }
+
+    deinit {
+        if let observer = audioRouteObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    // MARK: - Public session readout
+
+    public func currentSessionSnapshot() -> CallSessionSnapshot {
+        session
+    }
+
+    /// Drives `CallSessionSnapshot.hasConnectedMedia` from the WebRTC pipeline / teardown path.
+    public func updateHasConnectedMedia(_ connected: Bool) {
+        var next = session
+        next.hasConnectedMedia = connected
+        apply(next)
+    }
+
+    public func updateSpeakerOn(_ on: Bool) {
+        var next = session
+        next.isSpeakerOn = on
+        apply(next)
+    }
+
+    /// Native-authoritative analysis update path (used by analyzer/score engine integration).
+    public func updateAnalysis(
+        score: Int,
+        threshold: Int,
+        analysisState: AnalysisState,
+        alertTriggered: Bool
+    ) {
+        let previousAlertTriggered = session.alertTriggered
+        var next = session
+        next.analysisScore = max(0, score)
+        next.analysisThreshold = max(1, threshold)
+        next.analysisState = analysisState
+        next.alertTriggered = alertTriggered
+        apply(next)
+        if !previousAlertTriggered && alertTriggered && !next.callId.isEmpty {
+            let peerLabel = next.peerId.isEmpty ? "unknown peer" : next.peerId
+            NotificationManager.shared.notifyThresholdCrossedIfNeeded(
+                callId: next.callId,
+                peerLabel: peerLabel,
+                score: next.analysisScore,
+                threshold: next.analysisThreshold
+            )
+        }
+    }
+
+    // MARK: - Incoming / outgoing entry points
+
+    /// Report a new incoming call to the system (native incoming UI).
+    public func reportIncomingCall(callId: String?, handle: String, peerId: String) {
+        cancelPendingTerminalReset()
+        let uuid = uuidForNewCall(callId)
+        activeCallUUID = uuid
+        outgoingPeerAccepted = false
+        NotificationManager.shared.beginCall(callId: uuid.uuidString)
+        NotificationManager.shared.requestAuthorizationIfNeeded()
+
+        var next = CallSessionSnapshot.idle
+        next.callId = uuid.uuidString
+        next.direction = .incoming
+        next.peerId = peerId
+        next.state = .incoming
+        next.analysisScore = 0
+        next.analysisThreshold = 24
+        next.alertTriggered = false
+        apply(next)
+
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: handle)
+        update.localizedCallerName = handle
+        update.hasVideo = false
+
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    self.failSession(message: error.localizedDescription)
+                } else {
+                    self.applyState(.ringing)
+                }
+            }
+        }
+    }
+
+    /// Start an outgoing call via CallKit (requests `CXStartCallAction`).
+    public func startOutgoingCall(callId: String?, handle: String, peerId: String) {
+        cancelPendingTerminalReset()
+        let uuid = uuidForNewCall(callId)
+        activeCallUUID = uuid
+        outgoingPeerAccepted = false
+        NotificationManager.shared.beginCall(callId: uuid.uuidString)
+        NotificationManager.shared.requestAuthorizationIfNeeded()
+
+        var next = CallSessionSnapshot.idle
+        next.callId = uuid.uuidString
+        next.direction = .outgoing
+        next.peerId = peerId
+        next.state = .connecting
+        next.analysisScore = 0
+        next.analysisThreshold = 24
+        next.alertTriggered = false
+        apply(next)
+
+        let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: handle))
+        action.isVideo = false
+        requestTransaction(action)
+    }
+
+    /// Answer the current incoming call from app UI (mirrors answering in CallKit UI).
+    public func answerCall() {
+        guard let uuid = activeCallUUID else { return }
+        requestTransaction(CXAnswerCallAction(call: uuid))
+    }
+
+    /// Decline an incoming call or end an active call from app UI.
+    public func declineCall() {
+        endCall()
+    }
+
+    public func endCall() {
+        guard let uuid = activeCallUUID else { return }
+        applyState(.ending)
+        requestTransaction(CXEndCallAction(call: uuid))
+    }
+
+    /// Request mute change through CallKit so native/system state remains canonical.
+    public func setMuted(_ muted: Bool) {
+        guard let uuid = activeCallUUID else { return }
+        if session.isMuted == muted {
+            WebRTCManager.shared.setLocalMicrophoneMuted(muted)
+            return
+        }
+        requestTransaction(CXSetMutedCallAction(call: uuid, muted: muted))
+    }
+
+    /// Updates audio route and emits session snapshots for JS.
+    public func setSpeakerOn(_ on: Bool) {
+        preferredSpeakerOn = on
+        logRouteDebug("speaker intent updated to \(on ? "ON" : "OFF")", reason: nil)
+        applyPreferredOutputRouteIfPossible()
+        syncSpeakerStateFromAudioRoute()
+    }
+
+    /// Signaling payload forwarded from JS (`forwardSignalingPayloadJson`).
+    public func handleForwardedSignalingPayload(_ payload: [String: Any]) {
+        guard let kind = payload["kind"] as? String else { return }
+        guard let callId = payload["callId"] as? String, callId == session.callId else { return }
+        if kind == "call.accepted" {
+            guard session.direction == .outgoing else { return }
+            outgoingPeerAccepted = true
+            activateMediaShellFromCallKitIfReady()
+            return
+        }
+        WebRTCManager.shared.forwardSignalingPayload(kind: kind, payload: payload)
+    }
+
+    // MARK: - CXProviderDelegate
+
+    public func providerDidReset(_ provider: CXProvider) {
+        cancelPendingTerminalReset()
+        isAudioSessionActive = false
+        preferredSpeakerOn = false
+        tearDownMediaShellForCallEnd()
+        NotificationManager.shared.resetForCallEnd()
+        activeCallUUID = nil
+        apply(CallSessionSnapshot.idle)
+    }
+
+    public func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        activeCallUUID = action.callUUID
+        syncIdentity(from: action.callUUID)
+        applyState(.connecting)
+        action.fulfill(withDateConnected: Date())
+        applyOutgoingConnectedIfNeeded()
+        activateMediaShellFromCallKitIfReady()
+    }
+
+    public func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        action.fulfill()
+        var next = session
+        next.state = .connected
+        next.startedAt = next.startedAt ?? Self.nowMillis()
+        next.analysisState = .active
+        apply(next)
+        activateMediaShellFromCallKitIfReady()
+    }
+
+    public func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        action.fulfill()
+        finalizeEndedCall()
+    }
+
+    public func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        action.fulfill()
+    }
+
+    public func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        var next = session
+        next.isMuted = action.isMuted
+        apply(next)
+        WebRTCManager.shared.setLocalMicrophoneMuted(action.isMuted)
+        action.fulfill()
+    }
+
+    public func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+        failSession(message: "CallKit action timed out")
+    }
+
+    public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        isAudioSessionActive = true
+        configureVoipAudioSession(audioSession)
+        applyPreferredOutputRouteIfPossible()
+        syncSpeakerStateFromAudioRoute()
+        logRouteDebug("didActivate applied", reason: nil)
+        activateMediaShellFromCallKitIfReady()
+    }
+
+    public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        _ = audioSession
+        isAudioSessionActive = false
+        updateSpeakerOn(false)
+        logRouteDebug("didDeactivate", reason: nil)
+        // WebRTC teardown is driven by CallKit end/fail; `didDeactivate` may follow. No extra work here yet.
+    }
+
+    // MARK: - WebRTCManagerDelegate
+
+    public func webRTCManager(_ manager: WebRTCManager, didTransitionTo state: WebRTCPipelineState) {
+        switch state {
+        case .connected:
+            updateHasConnectedMedia(true)
+            applyPreferredOutputRouteIfPossible()
+            syncSpeakerStateFromAudioRoute()
+            if session.state == .reconnecting || session.state == .connecting {
+                var next = session
+                next.state = .connected
+                next.startedAt = next.startedAt ?? Self.nowMillis()
+                apply(next)
+            }
+        case .reconnecting:
+            updateHasConnectedMedia(false)
+            if session.state == .connected || session.state == .connecting {
+                applyState(.reconnecting)
+            }
+        case .failed:
+            updateHasConnectedMedia(false)
+            if session.state == .connected || session.state == .connecting || session.state == .reconnecting {
+                failSession(message: "WebRTC media connection failed")
+            }
+        case .closed:
+            updateHasConnectedMedia(false)
+            if session.state == .connected || session.state == .connecting || session.state == .reconnecting {
+                failSession(message: "WebRTC media transport closed unexpectedly")
+            }
+        default:
+            break
+        }
+    }
+
+    public func webRTCManager(_ manager: WebRTCManager, didGenerateIceCandidate candidate: WebRTCIceCandidateInit) {
+        guard !session.callId.isEmpty else { return }
+        if candidate.candidate == nil || candidate.candidate?.isEmpty == true {
+            return
+        }
+        var payload: [String: Any] = [
+            "kind": "ice.candidate",
+            "callId": session.callId,
+            "candidate": candidate.candidate as Any,
+            "sdpMid": candidate.sdpMid as Any,
+            "sdpMLineIndex": candidate.sdpMLineIndex as Any,
+        ]
+        eventSink?.sendWebRTCSignalingEnvelope(payload)
+    }
+
+    public func webRTCManager(
+        _ manager: WebRTCManager,
+        didProduceLocalSessionDescription description: WebRTCSessionDescriptionInit
+    ) {
+        guard !session.callId.isEmpty else { return }
+        let kind = description.type.lowercased() == "offer" ? "sdp.offer" : "sdp.answer"
+        let payload: [String: Any] = [
+            "kind": kind,
+            "callId": session.callId,
+            "type": description.type,
+            "sdp": description.sdp,
+        ]
+        eventSink?.sendWebRTCSignalingEnvelope(payload)
+    }
+
+    public func audioAnalyzer(_ analyzer: AudioAnalyzer, didUpdate update: AnalysisUpdate) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard !self.session.callId.isEmpty else { return }
+            self.updateAnalysis(
+                score: update.score,
+                threshold: update.threshold,
+                analysisState: update.state,
+                alertTriggered: update.alertTriggered
+            )
+        }
+    }
+
+    // MARK: - Internals
+
+    private static let defaultIceServerUrls: [String] = ["stun:stun.l.google.com:19302"]
+    private static let routeLogsEnabled: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["CALL_ROUTE_DEBUG"] != "0"
+        #else
+        ProcessInfo.processInfo.environment["CALL_ROUTE_DEBUG"] == "1"
+        #endif
+    }()
+
+    private func activateMediaShellFromCallKitIfReady() {
+        guard session.state == .connected else { return }
+        let cid = session.callId
+        guard !cid.isEmpty else { return }
+        if mediaShellBoundCallId == cid { return }
+        if session.direction == .outgoing && !outgoingPeerAccepted {
+            return
+        }
+
+        WebRTCManager.shared.configure(iceServerUrls: Self.defaultIceServerUrls)
+        WebRTCManager.shared.bootstrapPeerFactoryIfNeeded()
+        WebRTCManager.shared.setLocalMicrophoneMuted(session.isMuted)
+        WebRTCManager.shared.prepareSignalingSide(isOfferer: session.direction == .outgoing)
+        WebRTCManager.shared.createPeerConnectionAndLocalAudio()
+        mediaShellBoundCallId = cid
+    }
+
+    /// Stops WebRTC and clears binding so a later call can rebuild the shell.
+    private func tearDownMediaShellForCallEnd() {
+        isAudioSessionActive = false
+        WebRTCManager.shared.teardown()
+        mediaShellBoundCallId = nil
+        outgoingPeerAccepted = false
+        updateHasConnectedMedia(false)
+    }
+
+    private func uuidForNewCall(_ callId: String?) -> UUID {
+        if let callId, let existing = UUID(uuidString: callId) {
+            return existing
+        }
+        return UUID()
+    }
+
+    private func syncIdentity(from uuid: UUID) {
+        var next = session
+        next.callId = uuid.uuidString
+        apply(next)
+    }
+
+    private func applyOutgoingConnectedIfNeeded() {
+        var next = session
+        guard next.direction == .outgoing else { return }
+        next.state = .connected
+        next.startedAt = next.startedAt ?? Self.nowMillis()
+        next.analysisState = .active
+        apply(next)
+    }
+
+    private func applyState(_ state: CallState) {
+        var next = session
+        next.state = state
+        apply(next)
+    }
+
+    private func apply(_ snapshot: CallSessionSnapshot) {
+        session = snapshot
+        eventSink?.sendCallSessionUpdated(session)
+    }
+
+    private func failSession(message: String) {
+        tearDownMediaShellForCallEnd()
+        NotificationManager.shared.resetForCallEnd()
+        preferredSpeakerOn = false
+        var next = session
+        next.state = .failed
+        next.isSpeakerOn = false
+        next.analysisState = .idle
+        next.analysisScore = 0
+        next.analysisThreshold = 24
+        next.alertTriggered = false
+        next.endedAt = Self.nowMillis()
+        apply(next)
+        activeCallUUID = nil
+        scheduleTerminalReset(forCallId: next.callId)
+        _ = message
+    }
+
+    private func finalizeEndedCall() {
+        tearDownMediaShellForCallEnd()
+        NotificationManager.shared.resetForCallEnd()
+        preferredSpeakerOn = false
+        var next = session
+        next.state = .ended
+        next.endedAt = Self.nowMillis()
+        next.hasConnectedMedia = false
+        next.isSpeakerOn = false
+        next.analysisState = .idle
+        next.analysisScore = 0
+        next.analysisThreshold = 24
+        next.alertTriggered = false
+        apply(next)
+        activeCallUUID = nil
+        scheduleTerminalReset(forCallId: next.callId)
+    }
+
+    private func scheduleTerminalReset(forCallId callId: String) {
+        guard !callId.isEmpty else {
+            NotificationManager.shared.resetForCallEnd()
+            apply(CallSessionSnapshot.idle)
+            return
+        }
+        cancelPendingTerminalReset()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard (self.session.state == .ended || self.session.state == .failed) else { return }
+            guard self.session.callId == callId else { return }
+            NotificationManager.shared.resetForCallEnd()
+            self.apply(CallSessionSnapshot.idle)
+        }
+        terminalResetWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+    }
+
+    private func cancelPendingTerminalReset() {
+        terminalResetWorkItem?.cancel()
+        terminalResetWorkItem = nil
+    }
+
+    private func syncSpeakerStateFromAudioRoute() {
+        let route = AVAudioSession.sharedInstance().currentRoute
+        let outputs = route.outputs
+        let isSpeaker = outputs.contains(where: { $0.portType == .builtInSpeaker })
+        if session.isSpeakerOn == isSpeaker {
+            return
+        }
+        var next = session
+        next.isSpeakerOn = isSpeaker
+        apply(next)
+        logRouteDebug("snapshot isSpeakerOn -> \(isSpeaker)", reason: nil, route: route)
+    }
+
+    private func handleAudioRouteDidChange(_ notification: Notification) {
+        let audioSession = AVAudioSession.sharedInstance()
+        let reasonValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+        let reason = reasonValue.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+        logRouteDebug("route change observed", reason: reason, route: audioSession.currentRoute)
+
+        switch reason {
+        case .newDeviceAvailable:
+            // External routes take priority; keep speaker preference for later fallback.
+            applyPreferredOutputRouteIfPossible()
+            syncSpeakerStateFromAudioRoute()
+        case .oldDeviceUnavailable:
+            applyPreferredOutputRouteIfPossible()
+            syncSpeakerStateFromAudioRoute()
+        case .categoryChange, .routeConfigurationChange, .noSuitableRouteForCategory:
+            if isAudioSessionActive {
+                configureVoipAudioSession(audioSession)
+                applyPreferredOutputRouteIfPossible()
+            }
+            syncSpeakerStateFromAudioRoute()
+        case .override, .unknown, nil:
+            syncSpeakerStateFromAudioRoute()
+        @unknown default:
+            applyPreferredOutputRouteIfPossible()
+            syncSpeakerStateFromAudioRoute()
+        }
+    }
+
+    private func configureVoipAudioSession(_ audioSession: AVAudioSession) {
+        do {
+            try audioSession.setCategory(
+                .playAndRecord,
+                mode: .voiceChat,
+                options: [.allowBluetooth, .allowBluetoothA2DP, .allowAirPlay]
+            )
+            try audioSession.setPreferredIOBufferDuration(0.01)
+            try audioSession.setPreferredSampleRate(48_000)
+            try audioSession.setActive(true, options: [])
+            logRouteDebug("audio session configured", reason: nil, route: audioSession.currentRoute)
+        } catch {
+            logRouteDebug("audio session configure failed: \(error.localizedDescription)", reason: nil)
+        }
+    }
+
+    private func applyPreferredOutputRouteIfPossible() {
+        guard isAudioSessionActive else { return }
+        let audioSession = AVAudioSession.sharedInstance()
+        let route = audioSession.currentRoute
+        if Self.routeHasExternalOutput(route) {
+            do {
+                try audioSession.overrideOutputAudioPort(.none)
+            } catch {
+                logRouteDebug("clear override for external route failed: \(error.localizedDescription)", reason: nil, route: route)
+            }
+            logRouteDebug("external output active; preserved speaker intent=\(preferredSpeakerOn)", reason: nil, route: route)
+            return
+        }
+        do {
+            try audioSession.overrideOutputAudioPort(preferredSpeakerOn ? .speaker : .none)
+            logRouteDebug("applied preferred speaker=\(preferredSpeakerOn)", reason: nil, route: audioSession.currentRoute)
+        } catch {
+            logRouteDebug("overrideOutputAudioPort failed: \(error.localizedDescription)", reason: nil, route: route)
+        }
+    }
+
+    private static func routeHasExternalOutput(_ route: AVAudioSessionRouteDescription) -> Bool {
+        route.outputs.contains { output in
+            switch output.portType {
+            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .airPlay, .carAudio, .usbAudio, .lineOut, .hdmi, .displayPort:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    private func logRouteDebug(
+        _ message: String,
+        reason: AVAudioSession.RouteChangeReason?,
+        route: AVAudioSessionRouteDescription? = nil
+    ) {
+        guard Self.routeLogsEnabled else { return }
+        let activeRoute = route ?? AVAudioSession.sharedInstance().currentRoute
+        let reasonText = reason.map(Self.routeReasonText) ?? "none"
+        let outputs = activeRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let signature = "\(message)|reason=\(reasonText)|outputs=\(outputs)|pref=\(preferredSpeakerOn)|active=\(isAudioSessionActive)"
+        if signature == lastRouteLogSignature {
+            return
+        }
+        lastRouteLogSignature = signature
+        print("[CallManager][Route] \(message) reason=\(reasonText) outputs=[\(outputs)] preferredSpeaker=\(preferredSpeakerOn) sessionSpeaker=\(session.isSpeakerOn)")
+    }
+
+    private static func routeReasonText(_ reason: AVAudioSession.RouteChangeReason) -> String {
+        switch reason {
+        case .unknown:
+            return "unknown"
+        case .newDeviceAvailable:
+            return "newDeviceAvailable"
+        case .oldDeviceUnavailable:
+            return "oldDeviceUnavailable"
+        case .categoryChange:
+            return "categoryChange"
+        case .override:
+            return "override"
+        case .wakeFromSleep:
+            return "wakeFromSleep"
+        case .noSuitableRouteForCategory:
+            return "noSuitableRouteForCategory"
+        case .routeConfigurationChange:
+            return "routeConfigurationChange"
+        @unknown default:
+            return "unhandled"
+        }
+    }
+
+    private func requestTransaction(_ action: CXAction) {
+        let transaction = CXTransaction(action: action)
+        callController.request(transaction) { [weak self] error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    self.failSession(message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private static func nowMillis() -> Double {
+        Date().timeIntervalSince1970 * 1000
+    }
+}
