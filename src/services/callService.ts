@@ -1,0 +1,504 @@
+import {
+  addCallSessionListener,
+  addVoipPushInviteListener,
+  addVoipPushTokenListener,
+  addWebRtcLocalSignalingListener,
+  answerCall as nativeAnswerCall,
+  declineCall as nativeDeclineCall,
+  endCall as nativeEndCall,
+  registerVoipPushes,
+  setMuted as nativeSetMuted,
+  setSpeakerOn as nativeSetSpeakerOn,
+  getCallSession,
+  forwardSignalingPayloadJson,
+  isNativeCallBridgeAvailable,
+  reportIncomingCall as nativeReportIncomingCall,
+  startOutgoingCall as nativeStartOutgoingCall,
+} from '../bridge/nativeCallBridge';
+import { AppState, type AppStateStatus } from 'react-native';
+import {
+  CallState,
+  createIdleCallSessionSnapshot,
+  type CallSessionSnapshot,
+} from '../types/callSession';
+import {
+  isCallInvitePayload,
+  isSignalingMessage,
+  type CallInvitePayload,
+  type SignalingMessage,
+} from '../types/signaling';
+import {
+  joinCallRoom,
+  joinInviteInbox,
+  publishCallAccepted,
+  publishCallInviteToInbox,
+  publishEnd,
+  publishReject,
+  publishSignaling,
+} from './signalingService';
+import { getSupabaseUserMessage } from './supabaseClient';
+
+/**
+ * JS orchestration: **CallKit session mirroring** + **Supabase signaling** for one shared `callId`
+ * (`CALLKIT_WEBRTC_VOIP_INTEGRATION_PLAN.md`). Native remains authoritative for CallKit UI.
+ */
+
+let canonicalSession: CallSessionSnapshot = createIdleCallSessionSnapshot();
+const subscribers = new Set<(session: CallSessionSnapshot) => void>();
+let nativeUnsubscribe: (() => void) | null = null;
+let started = false;
+
+/** This device’s stable id for inbox delivery (must match remote peer’s “remote” field). */
+let localPeerId: string | null = null;
+
+let inviteInboxUnsub: (() => void) | null = null;
+let callRoomUnsub: (() => void) | null = null;
+let webRtcLocalUnsub: (() => void) | null = null;
+let voipPushInviteUnsub: (() => void) | null = null;
+let voipPushTokenUnsub: (() => void) | null = null;
+/** Active signaling + CallKit correlation id (UUID string). */
+let activeCallId: string | null = null;
+let activeCallTerminalHandled = false;
+let lastSignalingIssue: string | null = null;
+const signalingIssueSubscribers = new Set<(issue: string | null) => void>();
+let appStateSubscription: { remove(): void } | null = null;
+
+function notifySignalingIssueSubscribers(): void {
+  const current = lastSignalingIssue;
+  signalingIssueSubscribers.forEach((fn) => {
+    fn(current);
+  });
+}
+
+function setSignalingIssue(issue: string | null): void {
+  if (lastSignalingIssue === issue) {
+    return;
+  }
+  lastSignalingIssue = issue;
+  notifySignalingIssueSubscribers();
+}
+
+function recordSignalingIssue(error: unknown): void {
+  const message = getSupabaseUserMessage(error);
+  setSignalingIssue(message);
+}
+
+function createCallId(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') {
+    return c.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const n = (Math.random() * 16) | 0;
+    return (ch === 'x' ? n : (n & 0x3) | 0x8).toString(16);
+  });
+}
+
+function notifySubscribers(): void {
+  const snap = canonicalSession;
+  subscribers.forEach((fn) => {
+    fn(snap);
+  });
+}
+
+function replaceSession(next: CallSessionSnapshot): void {
+  canonicalSession = next;
+  notifySubscribers();
+}
+
+function maybeClearSignalingForEndedCall(snapshot: CallSessionSnapshot): void {
+  if (
+    snapshot.state === CallState.Ended ||
+    snapshot.state === CallState.Failed ||
+    (snapshot.state === CallState.Idle && !snapshot.callId)
+  ) {
+    cleanupCallRoomSubscription();
+    clearActiveCall();
+  }
+}
+
+function syncSnapshotFromNative(): void {
+  if (!isNativeCallBridgeAvailable()) {
+    return;
+  }
+  getCallSession()
+    .then((snapshot) => {
+      replaceSession(snapshot);
+      maybeClearSignalingForEndedCall(snapshot);
+    })
+    .catch(() => {});
+}
+
+function cleanupCallRoomSubscription(): void {
+  callRoomUnsub?.();
+  callRoomUnsub = null;
+}
+
+function setActiveCall(callId: string): void {
+  activeCallId = callId;
+  activeCallTerminalHandled = false;
+}
+
+function clearActiveCall(): void {
+  activeCallId = null;
+  activeCallTerminalHandled = false;
+}
+
+function forwardSignalingToNative(msg: SignalingMessage): void {
+  if (
+    msg.kind === 'call.accepted' ||
+    msg.kind === 'sdp.offer' ||
+    msg.kind === 'sdp.answer' ||
+    msg.kind === 'ice.candidate'
+  ) {
+    void forwardSignalingPayloadJson(JSON.stringify(msg));
+  }
+}
+
+function handleNativeWebRtcSignaling(raw: Record<string, unknown>): void {
+  if (!isSignalingMessage(raw)) {
+    return;
+  }
+  if (activeCallId == null || raw.callId !== activeCallId) {
+    return;
+  }
+  void publishSignaling(raw.callId, raw).catch((e) => {
+    console.warn('[callService] publish native WebRTC signaling failed', e);
+    recordSignalingIssue(e);
+  });
+}
+
+function attachWebRtcLocalPublisher(): void {
+  if (webRtcLocalUnsub != null || !isNativeCallBridgeAvailable()) {
+    return;
+  }
+  webRtcLocalUnsub = addWebRtcLocalSignalingListener(handleNativeWebRtcSignaling);
+}
+
+function onCallRoomMessage(msg: SignalingMessage): void {
+  if (activeCallId == null || msg.callId !== activeCallId) {
+    return;
+  }
+  switch (msg.kind) {
+    case 'call.invite':
+      break;
+    case 'call.end':
+    case 'call.reject':
+      if (activeCallTerminalHandled) {
+        return;
+      }
+      activeCallTerminalHandled = true;
+      void nativeEndCall().catch((e) => {
+        console.warn('[callService] nativeEndCall failed after remote termination', e);
+      });
+      cleanupCallRoomSubscription();
+      clearActiveCall();
+      break;
+    case 'call.accepted':
+      forwardSignalingToNative(msg);
+      break;
+    default:
+      forwardSignalingToNative(msg);
+  }
+}
+
+function handleInboundInvite(invite: CallInvitePayload): void {
+  void handleInboundInviteAsync(invite);
+}
+
+async function handleInboundInviteAsync(invite: CallInvitePayload): Promise<void> {
+  if (localPeerId == null || invite.receiverId !== localPeerId) {
+    return;
+  }
+  if (activeCallId != null && activeCallId !== invite.callId) {
+    return;
+  }
+  try {
+    setActiveCall(invite.callId);
+    cleanupCallRoomSubscription();
+    callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+    setSignalingIssue(null);
+    const alreadyReportedByNative =
+      canonicalSession.callId === invite.callId &&
+      canonicalSession.state !== CallState.Idle &&
+      canonicalSession.state !== CallState.Ended &&
+      canonicalSession.state !== CallState.Failed;
+    if (!alreadyReportedByNative) {
+      await nativeReportIncomingCall(
+        invite.callId,
+        invite.callerId,
+        invite.callerId,
+      );
+    }
+  } catch (e) {
+    console.warn('[callService] inbound invite handling failed', e);
+    recordSignalingIssue(e);
+    clearActiveCall();
+    cleanupCallRoomSubscription();
+  }
+}
+
+function handleVoipPushInvite(raw: Record<string, unknown>): void {
+  if (!isCallInvitePayload(raw)) {
+    return;
+  }
+  void handleInboundInviteFromPushAsync(raw);
+}
+
+async function handleInboundInviteFromPushAsync(
+  invite: CallInvitePayload,
+): Promise<void> {
+  if (localPeerId == null || invite.receiverId !== localPeerId) {
+    return;
+  }
+  if (activeCallId != null && activeCallId !== invite.callId) {
+    return;
+  }
+  try {
+    setActiveCall(invite.callId);
+    cleanupCallRoomSubscription();
+    callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+    setSignalingIssue(null);
+  } catch (e) {
+    console.warn('[callService] push invite room join failed', e);
+    recordSignalingIssue(e);
+    clearActiveCall();
+    cleanupCallRoomSubscription();
+  }
+}
+
+async function ensureInviteInbox(): Promise<void> {
+  if (inviteInboxUnsub != null || localPeerId == null || !started) {
+    return;
+  }
+  try {
+    inviteInboxUnsub = await joinInviteInbox(localPeerId, handleInboundInvite);
+    setSignalingIssue(null);
+  } catch (e) {
+    console.warn('[callService] joinInviteInbox failed (check Supabase env)', e);
+    recordSignalingIssue(e);
+  }
+}
+
+/**
+ * Set **local** and default **remote** peer ids (`callerId` / `receiverId` in signaling metadata).
+ * Required before `placeOutgoingSignaledCall`; inbox uses `localPeerId`.
+ */
+export function configureCallSignaling(config: {
+  localPeerId: string;
+  remotePeerId: string;
+}): void {
+  const nextLocal = config.localPeerId.trim();
+  if (nextLocal !== localPeerId) {
+    inviteInboxUnsub?.();
+    inviteInboxUnsub = null;
+  }
+  localPeerId = nextLocal;
+  void config.remotePeerId;
+  void ensureInviteInbox();
+}
+
+export function subscribeToCallSession(
+  listener: (session: CallSessionSnapshot) => void,
+): () => void {
+  subscribers.add(listener);
+  listener(canonicalSession);
+  return () => {
+    subscribers.delete(listener);
+  };
+}
+
+export function getCallSessionSnapshot(): CallSessionSnapshot {
+  return canonicalSession;
+}
+
+export function subscribeToSignalingIssue(
+  listener: (issue: string | null) => void,
+): () => void {
+  signalingIssueSubscribers.add(listener);
+  listener(lastSignalingIssue);
+  return () => {
+    signalingIssueSubscribers.delete(listener);
+  };
+}
+
+export function getSignalingIssue(): string | null {
+  return lastSignalingIssue;
+}
+
+export function startCallService(): void {
+  if (started) {
+    return;
+  }
+  started = true;
+
+  nativeUnsubscribe = addCallSessionListener((snapshot) => {
+    replaceSession(snapshot);
+    maybeClearSignalingForEndedCall(snapshot);
+  });
+
+  syncSnapshotFromNative();
+  appStateSubscription = AppState.addEventListener(
+    'change',
+    (nextStatus: AppStateStatus) => {
+      if (nextStatus === 'active') {
+        syncSnapshotFromNative();
+      }
+    },
+  );
+
+  void ensureInviteInbox();
+  attachWebRtcLocalPublisher();
+  if (isNativeCallBridgeAvailable()) {
+    void registerVoipPushes().catch((e) => {
+      console.warn('[callService] registerVoipPushes failed', e);
+      recordSignalingIssue(e);
+    });
+    voipPushTokenUnsub = addVoipPushTokenListener(({ token }) => {
+      if (token) {
+        console.log('[callService] VoIP push token available');
+      }
+    });
+    voipPushInviteUnsub = addVoipPushInviteListener(handleVoipPushInvite);
+  }
+}
+
+export function stopCallService(): void {
+  if (!started) {
+    return;
+  }
+  nativeUnsubscribe?.();
+  nativeUnsubscribe = null;
+  webRtcLocalUnsub?.();
+  webRtcLocalUnsub = null;
+  inviteInboxUnsub?.();
+  inviteInboxUnsub = null;
+  voipPushInviteUnsub?.();
+  voipPushInviteUnsub = null;
+  voipPushTokenUnsub?.();
+  voipPushTokenUnsub = null;
+  appStateSubscription?.remove();
+  appStateSubscription = null;
+  cleanupCallRoomSubscription();
+  started = false;
+  clearActiveCall();
+  localPeerId = null;
+  setSignalingIssue(null);
+  replaceSession(createIdleCallSessionSnapshot());
+}
+
+// ——— Native CallKit actions + signaling round-trip (same `callId`) ———
+
+export function reportIncomingCall(
+  callId: string | null | undefined,
+  handle: string,
+  peerId: string,
+): Promise<void> {
+  return nativeReportIncomingCall(callId, handle, peerId);
+}
+
+/**
+ * Outgoing: create `callId`, join `call:{callId}`, publish inbox invite to `receiverId`, start CallKit outgoing.
+ */
+export async function placeOutgoingSignaledCall(
+  handle: string,
+  receiverId: string,
+): Promise<void> {
+  if (localPeerId == null) {
+    const message =
+      'configureCallSignaling({ localPeerId, remotePeerId }) before placing a call';
+    setSignalingIssue(message);
+    throw new Error(message);
+  }
+  const callId = createCallId();
+  setActiveCall(callId);
+  try {
+    cleanupCallRoomSubscription();
+    callRoomUnsub = await joinCallRoom(callId, onCallRoomMessage);
+    const meta = {
+      callId,
+      callerId: localPeerId,
+      receiverId,
+      createdAt: new Date().toISOString(),
+    };
+    await publishCallInviteToInbox(meta);
+    await nativeStartOutgoingCall(callId, handle, receiverId);
+    setSignalingIssue(null);
+  } catch (error) {
+    recordSignalingIssue(error);
+    cleanupCallRoomSubscription();
+    clearActiveCall();
+    throw error;
+  }
+}
+
+/** Low-level native start (same `callId` if you already joined the call room elsewhere). */
+export function startOutgoingCall(
+  callId: string | null | undefined,
+  handle: string,
+  peerId: string,
+): Promise<void> {
+  return nativeStartOutgoingCall(callId, handle, peerId);
+}
+
+export async function answerCall(): Promise<void> {
+  await nativeAnswerCall();
+  if (activeCallId != null && localPeerId != null) {
+    try {
+      await publishCallAccepted(activeCallId, localPeerId);
+      setSignalingIssue(null);
+    } catch (e) {
+      console.warn('[callService] publishCallAccepted failed', e);
+      recordSignalingIssue(e);
+    }
+  }
+}
+
+export async function declineCall(): Promise<void> {
+  if (activeCallId != null) {
+    try {
+      await publishReject(activeCallId);
+      setSignalingIssue(null);
+    } catch (e) {
+      console.warn('[callService] publishReject failed', e);
+      recordSignalingIssue(e);
+    }
+  }
+  cleanupCallRoomSubscription();
+  clearActiveCall();
+  await nativeDeclineCall();
+}
+
+export async function endCall(): Promise<void> {
+  if (activeCallId != null) {
+    try {
+      await publishEnd(activeCallId);
+      setSignalingIssue(null);
+    } catch (e) {
+      console.warn('[callService] publishEnd failed', e);
+      recordSignalingIssue(e);
+    }
+  }
+  cleanupCallRoomSubscription();
+  clearActiveCall();
+  await nativeEndCall();
+}
+
+export function setMuted(muted: boolean): Promise<void> {
+  return nativeSetMuted(muted);
+}
+
+export function setSpeakerOn(on: boolean): Promise<void> {
+  return nativeSetSpeakerOn(on);
+}
+
+export function isCallSessionActiveForUi(session: CallSessionSnapshot): boolean {
+  switch (session.state) {
+    case CallState.Idle:
+    case CallState.Ended:
+    case CallState.Failed:
+      return false;
+    default:
+      return true;
+  }
+}
