@@ -1,6 +1,6 @@
 //
 //  ElevenLabsClassifierClient.swift
-//  testProject2
+//  Hestia
 //
 //  Layer 1 — calls ElevenLabs' AI Speech Classifier endpoint.
 //  Endpoint: POST https://api.elevenlabs.io/v1/moderation/ai-speech-classification

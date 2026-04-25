@@ -34,6 +34,11 @@
 		D0A1B2C3D4E5F60718293A4D /* GemmaPromptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */; };
 		D0A1B2C3D4E5F60718293A4F /* GemmaRiskParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */; };
 		D0A1B2C3D4E5F60718293A51 /* GemmaRiskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */; };
+		B1B2C3D4E5F6A7B8C9D0E001 /* PCMWAVEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6A7B8C9D0E002 /* PCMWAVEncoder.swift */; };
+		B1B2C3D4E5F6A7B8C9D0E003 /* ElevenLabsClassifierClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6A7B8C9D0E004 /* ElevenLabsClassifierClient.swift */; };
+		B1B2C3D4E5F6A7B8C9D0E005 /* VoiceAIDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6A7B8C9D0E006 /* VoiceAIDetector.swift */; };
+		B1B2C3D4E5F6A7B8C9D0E007 /* VoiceAuthenticityClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6A7B8C9D0E008 /* VoiceAuthenticityClassifier.swift */; };
+		B1B2C3D4E5F6A7B8C9D0E009 /* GeminiVoiceClassifier.mlmodel in Sources */ = {isa = PBXBuildFile; fileRef = B1B2C3D4E5F6A7B8C9D0E00A /* GeminiVoiceClassifier.mlmodel */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -70,6 +75,11 @@
 		D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaPromptBuilder.swift; path = Hestia/GemmaPromptBuilder.swift; sourceTree = "<group>"; };
 		D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskParser.swift; path = Hestia/GemmaRiskParser.swift; sourceTree = "<group>"; };
 		D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskEngine.swift; path = Hestia/GemmaRiskEngine.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6A7B8C9D0E002 /* PCMWAVEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PCMWAVEncoder.swift; path = Hestia/PCMWAVEncoder.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6A7B8C9D0E004 /* ElevenLabsClassifierClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ElevenLabsClassifierClient.swift; path = Hestia/ElevenLabsClassifierClient.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6A7B8C9D0E006 /* VoiceAIDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceAIDetector.swift; path = Hestia/VoiceAIDetector.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6A7B8C9D0E008 /* VoiceAuthenticityClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoiceAuthenticityClassifier.swift; path = Hestia/VoiceAuthenticityClassifier.swift; sourceTree = "<group>"; };
+		B1B2C3D4E5F6A7B8C9D0E00A /* GeminiVoiceClassifier.mlmodel */ = {isa = PBXFileReference; lastKnownFileType = file.mlmodel; name = GeminiVoiceClassifier.mlmodel; path = Hestia/GeminiVoiceClassifier.mlmodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -115,6 +125,11 @@
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
+				B1B2C3D4E5F6A7B8C9D0E002 /* PCMWAVEncoder.swift */,
+				B1B2C3D4E5F6A7B8C9D0E004 /* ElevenLabsClassifierClient.swift */,
+				B1B2C3D4E5F6A7B8C9D0E006 /* VoiceAIDetector.swift */,
+				B1B2C3D4E5F6A7B8C9D0E008 /* VoiceAuthenticityClassifier.swift */,
+				B1B2C3D4E5F6A7B8C9D0E00A /* GeminiVoiceClassifier.mlmodel */,
 			);
 			name = Hestia;
 			sourceTree = "<group>";
@@ -344,6 +359,11 @@
 				A2B2C3D4E5F6A7B8C9D0E1F2 /* WebRTCAudioPaths.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F4 /* WebRTCManager.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F20111 /* WhisperTranscriber.swift in Sources */,
+				B1B2C3D4E5F6A7B8C9D0E001 /* PCMWAVEncoder.swift in Sources */,
+				B1B2C3D4E5F6A7B8C9D0E003 /* ElevenLabsClassifierClient.swift in Sources */,
+				B1B2C3D4E5F6A7B8C9D0E005 /* VoiceAIDetector.swift in Sources */,
+				B1B2C3D4E5F6A7B8C9D0E007 /* VoiceAuthenticityClassifier.swift in Sources */,
+				B1B2C3D4E5F6A7B8C9D0E009 /* GeminiVoiceClassifier.mlmodel in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

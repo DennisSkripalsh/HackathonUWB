@@ -87,6 +87,9 @@ public final class AudioAnalyzer {
         let overloadDropCount: Int
         let debugScoreSnapshotsEnabled: Bool
         let debugScoreSnapshotEveryNEmits: Int
+        let detectorWindowSeconds: Double
+        let detectorMaxBufferedSamples: Int
+        let detectorScoreScale: Double
     }
 
     private let config = Config(
@@ -100,7 +103,10 @@ public final class AudioAnalyzer {
         overloadTextWindowShare: min(1, max(0, TextPipelineRuntimeConfig.analyzerOverloadTextWindowShare)),
         overloadDropCount: max(0, TextPipelineRuntimeConfig.analyzerOverloadDropCount),
         debugScoreSnapshotsEnabled: TextPipelineRuntimeConfig.debugScoreSnapshotsEnabled,
-        debugScoreSnapshotEveryNEmits: max(1, TextPipelineRuntimeConfig.debugScoreSnapshotEveryNEmits)
+        debugScoreSnapshotEveryNEmits: max(1, TextPipelineRuntimeConfig.debugScoreSnapshotEveryNEmits),
+        detectorWindowSeconds: 3.0,
+        detectorMaxBufferedSamples: 16_000 * 6,
+        detectorScoreScale: 10.0
     )
 
     private let stateQueue = DispatchQueue(label: "com.hackathon.audioanalyzer.state")
@@ -146,6 +152,15 @@ public final class AudioAnalyzer {
     private let fraudRuleEngine = FraudRuleEngine()
     private let textRiskFusion = TextRiskFusion()
 
+    // Layer 3 — on-device Core ML neural classifier (audio). Buffers the
+    // remote PCM stream, periodically flushes ~detectorWindowSeconds windows
+    // to AudioDetector.analyze, and posts the resulting risk back into
+    // ScoreEngine under `.voiceClassifier`.
+    private let detector = AudioDetector()
+    private var detectorBuffer: [Float] = []
+    private var detectorBufferSampleRate: Int = 0
+    private var detectorInFlight = false
+
     private init() {
         self.scoreEngine = ScoreEngine(
             threshold: config.scoreThreshold,
@@ -183,6 +198,10 @@ public final class AudioAnalyzer {
             self.transcriptionBuffer.reset()
             self.whisperTranscriber.resetForCallEnd()
             self.textRiskFusion.resetForCallEnd()
+            self.detectorBuffer.removeAll(keepingCapacity: false)
+            self.detectorBufferSampleRate = 0
+            self.detectorInFlight = false
+            self.detector.reset()
             self.emitUpdate(didTriggerAlertNow: false)
         }
     }
@@ -210,6 +229,7 @@ public final class AudioAnalyzer {
                 self.lastRuleHits = []
                 self.lastAwardedTextDelta = 0
                 self.emitCount = 0
+                self.detectorBuffer.removeAll(keepingCapacity: false)
             }
             self.emitUpdate(didTriggerAlertNow: false)
         }
@@ -283,6 +303,9 @@ public final class AudioAnalyzer {
                     didTriggerAlertNow: false
                 )
             }
+
+            self.appendToDetectorBuffer(chunk: chunk)
+            self.flushDetectorBufferIfReady(generation: entry.generation)
         }
     }
 
@@ -530,5 +553,71 @@ public final class AudioAnalyzer {
                 "text.inflight=\(inFlightTextWindows)/\(config.maxInFlightTextWindows) dropped=\(droppedChunks + droppedTextWindows) " +
                 "sources=[\(contributions)]"
         )
+    }
+
+    /// Caller must already be on `stateQueue`. Only remote audio is accumulated —
+    /// the local mic path is skipped per CLAUDE.md (caller's voice is the target).
+    private func appendToDetectorBuffer(chunk: AnalysisPCMChunk) {
+        guard chunk.source == .remote else { return }
+        guard chunk.sampleRateHz > 0 else { return }
+
+        if detectorBufferSampleRate != chunk.sampleRateHz {
+            detectorBuffer.removeAll(keepingCapacity: true)
+            detectorBufferSampleRate = chunk.sampleRateHz
+        }
+
+        detectorBuffer.reserveCapacity(detectorBuffer.count + chunk.samples.count)
+        for sample in chunk.samples {
+            detectorBuffer.append(Float(sample) / 32767.0)
+        }
+
+        if detectorBuffer.count > config.detectorMaxBufferedSamples {
+            let overflow = detectorBuffer.count - config.detectorMaxBufferedSamples
+            detectorBuffer.removeFirst(overflow)
+        }
+    }
+
+    /// Caller must already be on `stateQueue`.
+    private func flushDetectorBufferIfReady(generation: Int) {
+        guard !detectorInFlight else { return }
+        guard detectorBufferSampleRate > 0 else { return }
+
+        let needed = Int(Double(detectorBufferSampleRate) * config.detectorWindowSeconds)
+        guard needed > 0, detectorBuffer.count >= needed else { return }
+
+        let pcm = Array(detectorBuffer.prefix(needed))
+        detectorBuffer.removeFirst(needed)
+        let sampleRate = detectorBufferSampleRate
+        detectorInFlight = true
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            let result = await self.detector.analyze(pcm: pcm, sampleRate: sampleRate)
+            self.handleDetectorResult(result, generation: generation)
+        }
+    }
+
+    private func handleDetectorResult(_ result: DetectionResult, generation: Int) {
+        stateQueue.async {
+            self.detectorInFlight = false
+            guard generation == self.generation else { return }
+
+            let scaled = (result.riskScore * self.config.detectorScoreScale).rounded()
+            let delta = max(0, Int(scaled))
+            guard delta > 0 else { return }
+
+            let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+            let snapshot = self.scoreEngine.ingest(
+                delta: delta,
+                source: .voiceClassifier,
+                wallClockMs: nowMs
+            )
+            self.emitUpdate(
+                rollingScore: snapshot.rollingScore,
+                threshold: snapshot.threshold,
+                alertTriggered: snapshot.alertTriggered,
+                didTriggerAlertNow: snapshot.didCrossThreshold
+            )
+        }
     }
 }
