@@ -44,3 +44,19 @@ Notes:
 - If any case fails, log `callId`, side (A/B), and terminal state observed before retrying.
 - For P78-01/P78-02, capture Notification Center screenshots showing one alert per `callId`.
 - For P78-04 through P78-06, note the active output route (receiver/speaker/Bluetooth/etc.) after each action.
+
+## Phase 5 text-pipeline calibration matrix
+
+| ID | Scenario | Input clip | ASR latency (ms) | Classifier latency (ms) | Total score trajectory | Alert correctness | False-positive notes | Status |
+|---|---|---|---:|---:|---|---|---|---|
+| TP-01 | AI voice, neutral content | `ai-neutral.wav` | TODO device run | TODO device run | Should rise slowly; text lane contributes <= 35% | Prefer soft/no hard alert unless audio lane strong | Watch for generic assistant phrases over-triggering AI text lane | Pending assets |
+| TP-02 | AI voice, scam content | `ai-scam.wav` | TODO device run | TODO device run | Should rise steadily; fraud + audio push over threshold | Hard alert expected once per call | Verify repeated-window gate prevents first-window spike | Pending assets |
+| TP-03 | Human voice, neutral content | `human-neutral.wav` | TODO device run | TODO device run | Should remain below threshold; low text points | No alert expected | Flag any non-zero repeated fraud rule hits | Pending assets |
+| TP-04 | Human voice, scam script | `human-scam.wav` | TODO device run | TODO device run | Fraud lane rises but remains secondary to audio | Soft or hard depending combined lane | Confirm language style alone does not trip AI lane hard | Pending assets |
+| TP-05 | Noise / packet loss stress | `ai-scam-noisy.wav` | TODO device run | TODO device run | Jittered curve; no runaway text-only deltas | Alert only if repeated suspicious windows persist | Track ASR artifacts that create duplicate false hits | Pending assets |
+| TP-06 | Fast/accented speaker sanity | `human-fast-accent.wav` | TODO device run | TODO device run | Moderate noise; should stay mostly below threshold | No hard alert expected | Document mis-transcriptions that trigger rule chips | Pending assets |
+
+Text-calibration run notes (current workspace):
+- `node bot/test-signaling.js` succeeds after dependency install.
+- `node bot/bot-caller.js` is blocked because `bot/audio/ai-voice-sample.wav` is missing.
+- Full four-scenario calibration requires adding the clip set above and running on physical call path.

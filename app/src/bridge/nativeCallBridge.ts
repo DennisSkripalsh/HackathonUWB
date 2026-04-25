@@ -7,9 +7,12 @@ import {
 
 import {
   CallKitNativeEventName,
+  callSessionSnapshotToBridge,
   callSessionSnapshotFromBridge,
   type CallSessionSnapshot,
 } from '../types/callSession';
+
+type BridgeCallSessionPayload = ReturnType<typeof callSessionSnapshotToBridge>;
 
 export interface NativeCallBridgeModule {
   reportIncomingCall(
@@ -27,7 +30,7 @@ export interface NativeCallBridgeModule {
   endCall(): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
   setSpeakerOn(on: boolean): Promise<void>;
-  getCallSession(): Promise<Record<string, unknown>>;
+  getCallSession(): Promise<BridgeCallSessionPayload>;
   forwardSignalingPayloadJson?: (json: string) => Promise<void>;
   registerVoipPushes?: () => Promise<string | null>;
   getVoipPushToken?: () => Promise<string | null>;
@@ -142,7 +145,7 @@ export function getVoipPushToken(): Promise<string | null> {
 
 export async function getCallSession(): Promise<CallSessionSnapshot> {
   const raw = await getNativeModule().getCallSession();
-  return callSessionSnapshotFromBridge(raw);
+  return callSessionSnapshotFromBridge(raw as Record<string, unknown>);
 }
 
 export type CallSessionListener = (snapshot: CallSessionSnapshot) => void;
@@ -180,6 +183,29 @@ export type VoipPushTokenListener = (payload: {
 }) => void;
 
 export type VoipPushInviteListener = (payload: Record<string, unknown>) => void;
+export type CallEvidenceReadyListener = (
+  payload: {
+    callId: string;
+    endedAtMs: number;
+    segments: Array<{
+      startMs: number;
+      endMs: number;
+      text: string;
+      asrConfidence: number;
+      tokenCount: number;
+    }>;
+    textRiskEvents: Array<{
+      timestampMs: number;
+      aiTextProb: number;
+      fraudProb: number;
+      ruleHits: string[];
+      awardedPoints: number;
+    }>;
+    aiTextMaxProb: number;
+    fraudMaxProb: number;
+    finalTextPoints: number;
+  },
+) => void;
 
 export function addWebRtcLocalSignalingListener(
   listener: WebRtcLocalSignalingListener,
@@ -242,6 +268,66 @@ export function addVoipPushInviteListener(
     (payload: unknown) => {
       if (payload != null && typeof payload === 'object') {
         listener(payload as Record<string, unknown>);
+      }
+    },
+  );
+  return () => sub.remove();
+}
+
+export function addCallEvidenceReadyListener(
+  listener: CallEvidenceReadyListener,
+): () => void {
+  if (Platform.OS !== 'ios') {
+    return () => {};
+  }
+  const emitter = getOrCreateEmitter();
+  if (emitter == null) {
+    return () => {};
+  }
+  const sub: EmitterSubscription = emitter.addListener(
+    CallKitNativeEventName.CallEvidenceReady,
+    (payload: unknown) => {
+      if (payload != null && typeof payload === 'object') {
+        const raw = payload as Record<string, unknown>;
+        listener({
+          callId: typeof raw.callId === 'string' ? raw.callId : '',
+          endedAtMs: typeof raw.endedAtMs === 'number' ? raw.endedAtMs : Date.now(),
+          segments: Array.isArray(raw.segments)
+            ? (raw.segments as Array<Record<string, unknown>>).map((segment) => ({
+                startMs:
+                  typeof segment.startMs === 'number' ? segment.startMs : 0,
+                endMs: typeof segment.endMs === 'number' ? segment.endMs : 0,
+                text: typeof segment.text === 'string' ? segment.text : '',
+                asrConfidence:
+                  typeof segment.asrConfidence === 'number'
+                    ? segment.asrConfidence
+                    : 0,
+                tokenCount:
+                  typeof segment.tokenCount === 'number' ? segment.tokenCount : 0,
+              }))
+            : [],
+          textRiskEvents: Array.isArray(raw.textRiskEvents)
+            ? (raw.textRiskEvents as Array<Record<string, unknown>>).map((event) => ({
+                timestampMs:
+                  typeof event.timestampMs === 'number' ? event.timestampMs : 0,
+                aiTextProb:
+                  typeof event.aiTextProb === 'number' ? event.aiTextProb : 0,
+                fraudProb:
+                  typeof event.fraudProb === 'number' ? event.fraudProb : 0,
+                ruleHits: Array.isArray(event.ruleHits)
+                  ? event.ruleHits.filter((it): it is string => typeof it === 'string')
+                  : [],
+                awardedPoints:
+                  typeof event.awardedPoints === 'number' ? event.awardedPoints : 0,
+              }))
+            : [],
+          aiTextMaxProb:
+            typeof raw.aiTextMaxProb === 'number' ? raw.aiTextMaxProb : 0,
+          fraudMaxProb:
+            typeof raw.fraudMaxProb === 'number' ? raw.fraudMaxProb : 0,
+          finalTextPoints:
+            typeof raw.finalTextPoints === 'number' ? raw.finalTextPoints : 0,
+        });
       }
     },
   );

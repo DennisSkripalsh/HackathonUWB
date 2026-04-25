@@ -22,13 +22,16 @@ import {
   declineCall as svcDecline,
   endCall as svcEnd,
   configureCallSignaling,
+  getLastCallEvidence,
   placeOutgoingSignaledCall,
   setMuted as svcSetMuted,
   setSpeakerOn as svcSetSpeakerOn,
   startCallService,
   stopCallService,
+  subscribeToCallEvidence,
   subscribeToCallSession,
   subscribeToSignalingIssue,
+  type CallEvidencePayload,
 } from '../services/callService';
 import {
   CallState as TheirCallState,
@@ -71,6 +74,7 @@ export function useCallBridge(): {
 } {
   const handle = useSession(s => s.handle);
   const lastSnapshotRef = useRef<CallSessionSnapshot | null>(null);
+  const evidenceByCallIdRef = useRef(new Map<string, CallEvidencePayload>());
   const issueRef = useRef<string | null>(null);
   const issueListenersRef = useRef(new Set<(v: string | null) => void>());
   const trigger = useTriggerSignalingRender(issueListenersRef);
@@ -110,13 +114,27 @@ export function useCallBridge(): {
           last.alertTriggered ||
           last.analysisScore >= Math.max(1, last.analysisThreshold * 0.5);
         if (wasFlagged) {
+          const evidence = evidenceByCallIdRef.current.get(last.callId);
+          const evidenceTranscript =
+            evidence?.segments
+              .map((segment) => segment.text.trim())
+              .filter((line) => line.length > 0) ?? [];
+          const transcript =
+            evidenceTranscript.length > 0
+              ? Array.from(new Set(evidenceTranscript)).slice(0, 8)
+              : last.lastTranscriptSnippet
+                ? [last.lastTranscriptSnippet]
+                : [];
           const tier: 'soft' | 'hard' =
             last.alertTriggered || last.analysisScore >= last.analysisThreshold
               ? 'hard'
               : 'soft';
           const startedAt = last.startedAt ?? Date.now();
           const endedAt = last.endedAt ?? Date.now();
-          useArchive.getState().addFlaggedCall({
+          const archive = useArchive.getState();
+          archive.addFlaggedCall({
+            callId: last.callId || undefined,
+            source: 'native',
             caller: {
               handle: last.peerId || 'unknown',
               displayName: last.peerId || 'Unknown caller',
@@ -126,7 +144,11 @@ export function useCallBridge(): {
             tier,
             peakScore: last.analysisScore,
             timeline: [{ t: 0, score: last.analysisScore }],
-            transcript: [],
+            transcript,
+            textRiskEvents: evidence?.textRiskEvents ?? [],
+            aiTextMaxProb: evidence?.aiTextMaxProb ?? last.textAiProb,
+            fraudMaxProb: evidence?.fraudMaxProb ?? last.textFraudProb,
+            finalTextPoints: evidence?.finalTextPoints ?? last.textRiskPoints,
           });
         }
       }
@@ -147,6 +169,11 @@ export function useCallBridge(): {
           : null,
         score: snap.analysisScore,
         callStartedAt: snap.startedAt,
+        textAiProb: snap.textAiProb,
+        textFraudProb: snap.textFraudProb,
+        textRiskPoints: snap.textRiskPoints,
+        lastTranscriptSnippet: snap.lastTranscriptSnippet,
+        textRuleHits: snap.textRuleHits,
       });
     });
 
@@ -155,9 +182,20 @@ export function useCallBridge(): {
       trigger();
     });
 
+    const existingEvidence = getLastCallEvidence();
+    if (existingEvidence?.callId) {
+      evidenceByCallIdRef.current.set(existingEvidence.callId, existingEvidence);
+    }
+    const unsubEvidence = subscribeToCallEvidence(evidence => {
+      evidenceByCallIdRef.current.set(evidence.callId, evidence);
+      useArchive.getState().upsertEvidence(evidence.callId, evidence);
+    });
+
     return () => {
       unsubSession();
       unsubIssue();
+      unsubEvidence();
+      evidenceByCallIdRef.current.clear();
       stopCallService();
     };
   }, [handle, trigger]);

@@ -6,6 +6,7 @@ import React from 'react';
 import { StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassCard } from '../../components/glass';
+import { textPipelineConfig } from '../../config/textPipeline';
 import { palette, spacing, typography } from '../../theme';
 
 export function SettingsScreen() {
@@ -19,10 +20,19 @@ export function SettingsScreen() {
         </View>
         <View style={styles.body}>
           <GlassCard intensity="soft" padding="xl" radius="lg">
-            <Text style={styles.placeholderTitle}>Coming up</Text>
+            <Text style={styles.placeholderTitle}>Text pipeline defaults</Text>
             <Text style={styles.placeholderBody}>
-              Notification preferences, trusted contacts, sensitivity tuning,
-              and theme. Stub for now — ships in the post-hackathon build.
+              textPipelineEnabled: {String(textPipelineConfig.textPipelineEnabled)}
+              {'\n'}
+              whisperModelVariant: {textPipelineConfig.whisperModelVariant}
+              {'\n'}
+              textAiWeight: {textPipelineConfig.textAiWeight.toFixed(2)}
+              {'\n'}
+              textFraudWeight: {textPipelineConfig.textFraudWeight.toFixed(2)}
+              {'\n\n'}
+              Demo-safe preset: text lane is secondary to audio scoring and should
+              indicate a possible scam only when repeated suspicious windows are
+              present.
             </Text>
           </GlassCard>
         </View>
