@@ -45,6 +45,7 @@ public final class PushKitManager: NSObject, PKPushRegistryDelegate {
         guard type == .voIP else { return }
         let token = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
         voipToken = token
+        print("[PushKit] VoIP push token: \(token)")
         emitCurrentTokenIfKnown()
     }
 
