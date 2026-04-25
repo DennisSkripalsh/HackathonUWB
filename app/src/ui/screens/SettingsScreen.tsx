@@ -168,8 +168,7 @@ const styles = StyleSheet.create({
     ...typography.micro,
     color: palette.text[2],
     textTransform: 'uppercase',
-    marginTop: spacing.sm,
-    marginBottom: -spacing.sm,
+    marginTop: spacing.md,
     paddingHorizontal: spacing.xs,
   },
   devCaption: {

@@ -101,40 +101,44 @@ export function HomeScreen() {
             </View>
           </View>
 
-          <GlassCard intensity="medium" padding="xl" radius="lg" style={styles.hero}>
-            <Animated.View
-              style={[
-                styles.statusDotWrap,
-                { backgroundColor: palette.accent[50], opacity: haloOpacity },
-              ]}
-            />
-            <Animated.View
-              style={[
-                styles.statusDot,
-                { transform: [{ scale: dotScale }] },
-              ]}
-            />
-            <Text style={styles.statusTitle}>Hestia is protecting you</Text>
-            <Text style={styles.statusBody}>
-              Every incoming call is screened in real time for AI voice and
-              scam patterns.
-            </Text>
-
-            <View style={styles.statusListening}>
-              <View style={styles.listeningDot} />
-              <Text style={styles.statusListeningText}>
-                Listening on @{handle ?? '\u2014'}
+          <GlassCard intensity="medium" padding="xl" radius="lg">
+            <View style={styles.heroContent}>
+              <View style={styles.dotContainer}>
+                <Animated.View
+                  style={[
+                    styles.statusHalo,
+                    { opacity: haloOpacity },
+                  ]}
+                />
+                <Animated.View
+                  style={[
+                    styles.statusDot,
+                    { transform: [{ scale: dotScale }] },
+                  ]}
+                />
+              </View>
+              <Text style={styles.statusTitle}>Hestia is protecting you</Text>
+              <Text style={styles.statusBody}>
+                Every incoming call is screened in real time for AI voice and
+                scam patterns.
               </Text>
-            </View>
 
-            <View style={styles.statusStats}>
-              <Stat label="Flagged" value={flaggedCount} />
-              <View style={styles.statDivider} />
-              <Stat
-                label="Status"
-                value="Active"
-                valueColor={palette.accent[500]}
-              />
+              <View style={styles.statusListening}>
+                <View style={styles.listeningDot} />
+                <Text style={styles.statusListeningText}>
+                  Listening on @{handle ?? '\u2014'}
+                </Text>
+              </View>
+
+              <View style={styles.statusStats}>
+                <Stat label="Flagged" value={flaggedCount} />
+                <View style={styles.statDivider} />
+                <Stat
+                  label="Status"
+                  value="Active"
+                  valueColor={palette.accent[500]}
+                />
+              </View>
             </View>
           </GlassCard>
 
@@ -267,24 +271,28 @@ const styles = StyleSheet.create({
     ...typography.heading,
     color: palette.text[0],
   },
-  hero: {
+  heroContent: {
     alignItems: 'center',
-    overflow: 'visible',
   },
-  statusDotWrap: {
+  dotContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 72,
+    height: 72,
+    marginBottom: spacing.sm,
+  },
+  statusHalo: {
     position: 'absolute',
-    top: spacing.xl,
     width: 72,
     height: 72,
     borderRadius: 36,
+    backgroundColor: palette.accent[50],
   },
   statusDot: {
     width: 18,
     height: 18,
     borderRadius: 9,
     backgroundColor: palette.accent[500],
-    marginBottom: spacing.lg,
-    marginTop: spacing.sm,
   },
   statusTitle: {
     ...typography.heading,
@@ -337,8 +345,7 @@ const styles = StyleSheet.create({
     ...typography.micro,
     color: palette.text[2],
     textTransform: 'uppercase',
-    marginTop: spacing.sm,
-    marginBottom: -spacing.sm,
+    marginTop: spacing.md,
     paddingHorizontal: spacing.xs,
   },
   emptyText: {
