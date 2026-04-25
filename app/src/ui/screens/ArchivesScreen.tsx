@@ -1,10 +1,14 @@
 /**
- * ArchivesScreen — list of past flagged calls (light theme).
+ * ArchivesScreen — hub. 2×2 card grid of submenus (Videos / Images /
+ * Websites / Calls). Each card shows a glyph, the label, the count, and
+ * the most-recent item's source as a preview line.
  */
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
-  FlatList,
+  Animated,
+  Easing,
   Pressable,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -14,22 +18,62 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlassCard } from '../../components/glass';
-import { Avatar } from '../../components/Avatar';
+import { useArchive } from '../../state';
 import { palette, radii, spacing, typography } from '../../theme';
-import { useArchive, type FlaggedCall } from '../../state';
 import type { RootStackParamList } from '../../navigation/types';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
-const formatDuration = (sec: number) => {
-  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-  const ss = String(sec % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
+type HubItem = {
+  key: 'ArchiveVideos' | 'ArchiveImages' | 'ArchiveWebsites' | 'ArchiveCalls';
+  label: string;
+  glyph: string;
+  count: number;
+  preview: string;
+  accent: string;
 };
 
 export function ArchivesScreen() {
+  const nav = useNavigation<Nav>();
+  const videos = useArchive(s => s.flaggedVideos);
+  const images = useArchive(s => s.flaggedImages);
+  const websites = useArchive(s => s.flaggedWebsites);
   const calls = useArchive(s => s.flaggedCalls);
-  const navigation = useNavigation<Nav>();
+
+  const items: HubItem[] = [
+    {
+      key: 'ArchiveVideos',
+      label: 'Videos',
+      glyph: '▶',
+      count: videos.length,
+      preview: videos[0]?.source ?? 'No items yet',
+      accent: '#5C2D8C',
+    },
+    {
+      key: 'ArchiveImages',
+      label: 'Images',
+      glyph: '◳',
+      count: images.length,
+      preview: images[0]?.source ?? 'No items yet',
+      accent: '#0E46A3',
+    },
+    {
+      key: 'ArchiveWebsites',
+      label: 'Websites',
+      glyph: '⌘',
+      count: websites.length,
+      preview: websites[0]?.domain ?? 'No items yet',
+      accent: '#2D6E5C',
+    },
+    {
+      key: 'ArchiveCalls',
+      label: 'Calls',
+      glyph: '☎',
+      count: calls.length,
+      preview: calls[0]?.caller.displayName ?? 'No items yet',
+      accent: '#8C4A2D',
+    },
+  ];
 
   return (
     <View style={styles.bg}>
@@ -37,73 +81,108 @@ export function ArchivesScreen() {
       <SafeAreaView style={styles.safe} edges={['top']}>
         <View style={styles.header}>
           <Text style={styles.eyebrow}>Archive</Text>
-          <Text style={styles.title}>Flagged calls</Text>
+          <Text style={styles.title}>Flagged content</Text>
           <Text style={styles.summary}>
-            {calls.length} {calls.length === 1 ? 'call' : 'calls'} screened and flagged
+            {videos.length + images.length + websites.length + calls.length}{' '}
+            items across 4 categories
           </Text>
         </View>
 
-        {calls.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <GlassCard intensity="soft" padding="xl" radius="lg">
-              <Text style={styles.emptyTitle}>You're protected</Text>
-              <Text style={styles.emptyBody}>
-                No flagged calls yet. Hestia is screening every incoming call
-                in the background.
-              </Text>
-            </GlassCard>
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.grid}>
+            {items.map((item, idx) => (
+              <HubCard
+                key={item.key}
+                item={item}
+                onPress={() => nav.navigate(item.key)}
+                delay={idx * 70}
+              />
+            ))}
           </View>
-        ) : (
-          <FlatList
-            data={calls}
-            keyExtractor={item => item.id}
-            contentContainerStyle={styles.list}
-            ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
-            renderItem={({ item }) => (
-              <Pressable
-                onPress={() =>
-                  navigation.navigate('ArchiveDetail', { id: item.id })
-                }
-                style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
-              >
-                <ArchiveRow item={item} />
-              </Pressable>
-            )}
-          />
-        )}
+        </ScrollView>
       </SafeAreaView>
     </View>
   );
 }
 
-function ArchiveRow({ item }: { item: FlaggedCall }) {
-  const tierColor =
-    item.tier === 'hard' ? palette.warn.hard : palette.warn.soft;
+function HubCard({
+  item,
+  onPress,
+  delay,
+}: {
+  item: HubItem;
+  onPress: () => void;
+  delay: number;
+}) {
+  const enter = useRef(new Animated.Value(0)).current;
+  const press = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Animated.timing(enter, {
+      toValue: 1,
+      duration: 420,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [enter, delay]);
+
+  const opacity = enter;
+  const translateY = enter.interpolate({
+    inputRange: [0, 1],
+    outputRange: [16, 0],
+  });
 
   return (
-    <GlassCard intensity="soft" padding="lg" radius="lg">
-      <View style={styles.row}>
-        <Avatar
-          name={item.caller.displayName}
-          size={44}
-          borderColor={tierColor}
-        />
-        <View style={styles.rowBody}>
-          <Text style={styles.caller}>{item.caller.displayName}</Text>
-          <Text style={styles.meta}>
-            {item.caller.number} \u00B7 {formatDuration(item.durationSec)}
+    <Animated.View
+      style={[
+        styles.cardWrap,
+        { opacity, transform: [{ translateY }, { scale: press }] },
+      ]}
+    >
+      <Pressable
+        onPress={onPress}
+        onPressIn={() =>
+          Animated.spring(press, {
+            toValue: 0.96,
+            friction: 5,
+            useNativeDriver: true,
+          }).start()
+        }
+        onPressOut={() =>
+          Animated.spring(press, {
+            toValue: 1,
+            friction: 5,
+            useNativeDriver: true,
+          }).start()
+        }
+      >
+        <GlassCard intensity="medium" padding="lg" radius="lg">
+          <View
+            style={[styles.glyphBubble, { backgroundColor: `${item.accent}1F` }]}
+          >
+            <Text style={[styles.glyph, { color: item.accent }]}>
+              {item.glyph}
+            </Text>
+          </View>
+          <Text style={styles.cardLabel}>{item.label}</Text>
+          <View style={styles.countRow}>
+            <Text style={styles.count}>{item.count}</Text>
+            <Text style={styles.countUnit}>flagged</Text>
+          </View>
+          <Text style={styles.preview} numberOfLines={1}>
+            {item.preview}
           </Text>
-          <Text style={styles.date}>{item.date}</Text>
-        </View>
-        <View style={[styles.tierPill, { borderColor: tierColor }]}>
-          <Text style={[styles.tierLabel, { color: tierColor }]}>
-            {item.tier === 'hard' ? 'Scam' : 'Caution'}
-          </Text>
-        </View>
-      </View>
-    </GlassCard>
+        </GlassCard>
+      </Pressable>
+    </Animated.View>
   );
 }
+
+const CARD_GAP = spacing.md;
 
 const styles = StyleSheet.create({
   bg: { flex: 1, backgroundColor: palette.surface[0] },
@@ -128,53 +207,57 @@ const styles = StyleSheet.create({
     color: palette.text[2],
     marginTop: spacing.xs,
   },
-  list: {
+  scroll: {
     paddingHorizontal: spacing.xl,
     paddingBottom: 200,
   },
-  emptyWrap: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xl,
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    marginHorizontal: -CARD_GAP / 2,
   },
-  emptyTitle: {
+  cardWrap: {
+    width: '50%',
+    paddingHorizontal: CARD_GAP / 2,
+    paddingVertical: CARD_GAP / 2,
+  },
+  glyphBubble: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
+  },
+  glyph: {
+    fontSize: 22,
+    fontWeight: '700',
+  },
+  cardLabel: {
     ...typography.heading,
     color: palette.text[0],
-    marginBottom: spacing.sm,
-    textAlign: 'center',
+    fontSize: 18,
+    marginBottom: spacing.xs,
   },
-  emptyBody: {
-    ...typography.body,
-    color: palette.text[1],
-    textAlign: 'center',
-  },
-  row: {
+  countRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+    alignItems: 'baseline',
+    gap: spacing.xs,
   },
-  rowBody: { flex: 1 },
-  caller: {
-    ...typography.bodyStrong,
+  count: {
+    ...typography.title,
     color: palette.text[0],
+    fontVariant: ['tabular-nums'],
   },
-  meta: {
-    ...typography.caption,
-    color: palette.text[1],
-  },
-  date: {
+  countUnit: {
     ...typography.micro,
     color: palette.text[2],
-    marginTop: 2,
-  },
-  tierPill: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-  },
-  tierLabel: {
-    ...typography.micro,
-    fontWeight: '700',
     textTransform: 'uppercase',
+  },
+  preview: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginTop: spacing.sm,
   },
 });

@@ -1,7 +1,11 @@
 /**
- * HomeScreen — protection status + recent flagged calls + floating Place-call FAB.
+ * HomeScreen — protection status + recent flagged preview.
+ *
+ * Outgoing calls now live on the Scan center button / call sheet — the
+ * old inline "Place call" form and floating FAB have been removed. Demo
+ * controls live in the Settings tab.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Animated,
   Easing,
@@ -17,18 +21,10 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlassCard } from '../../components/glass';
 import { Avatar } from '../../components/Avatar';
-import { Icon } from '../../components/Icon';
 import { useArchive, useSession } from '../../state';
-import {
-  elevation,
-  palette,
-  radii,
-  spacing,
-  typography,
-} from '../../theme';
+import { palette, radii, spacing, typography } from '../../theme';
 import type { RootStackParamList } from '../../navigation/types';
 import type { FlaggedCall } from '../../state';
-import { PlaceCallSheet } from './PlaceCallSheet';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -37,8 +33,6 @@ export function HomeScreen() {
   const calls = useArchive(s => s.flaggedCalls);
   const flaggedCount = calls.length;
   const navigation = useNavigation<Nav>();
-
-  const [sheetOpen, setSheetOpen] = useState(false);
 
   // Breathing pulse on the status dot.
   const breath = useRef(new Animated.Value(0)).current;
@@ -71,17 +65,6 @@ export function HomeScreen() {
     inputRange: [0, 1],
     outputRange: [0.18, 0.36],
   });
-
-  // FAB intro
-  const fabScale = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.spring(fabScale, {
-      toValue: 1,
-      friction: 6,
-      tension: 90,
-      useNativeDriver: true,
-    }).start();
-  }, [fabScale]);
 
   const recentCalls = calls.slice(0, 3);
 
@@ -126,7 +109,7 @@ export function HomeScreen() {
               <View style={styles.statusListening}>
                 <View style={styles.listeningDot} />
                 <Text style={styles.statusListeningText}>
-                  Listening on @{handle ?? '\u2014'}
+                  Listening on @{handle ?? '—'}
                 </Text>
               </View>
 
@@ -166,33 +149,11 @@ export function HomeScreen() {
           )}
 
           <Text style={styles.demoHint}>
-            Demo controls live in the Settings tab.
+            Tap the Scan button to check content. Demo controls live in
+            Settings.
           </Text>
         </ScrollView>
       </SafeAreaView>
-
-      {/* Floating "New call" pill */}
-      <View style={styles.fabAnchor} pointerEvents="box-none">
-        <Animated.View style={{ transform: [{ scale: fabScale }] }}>
-          <Pressable
-            onPress={() => setSheetOpen(true)}
-            style={({ pressed }) => [
-              styles.fab,
-              elevation.lg,
-              { opacity: pressed ? 0.9 : 1 },
-            ]}
-            android_ripple={{ color: 'rgba(255,255,255,0.18)' }}
-          >
-            <Icon name="phone" size={18} color="#FFFFFF" />
-            <Text style={styles.fabLabel}>New call</Text>
-          </Pressable>
-        </Animated.View>
-      </View>
-
-      <PlaceCallSheet
-        visible={sheetOpen}
-        onClose={() => setSheetOpen(false)}
-      />
     </View>
   );
 }
@@ -252,7 +213,7 @@ const styles = StyleSheet.create({
   scroll: {
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.xl,
-    paddingBottom: 220,
+    paddingBottom: 200,
     gap: spacing.lg,
   },
   greetingRow: {
@@ -363,27 +324,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.lg,
   },
-  fabAnchor: {
-    position: 'absolute',
-    right: spacing.xl,
-    bottom: 96,
-  },
-  fab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-    borderRadius: radii.pill,
-    backgroundColor: palette.accent[500],
-    overflow: 'hidden',
-  },
-  fabLabel: {
-    ...typography.bodyStrong,
-    color: '#FFFFFF',
-    fontSize: 16,
-    letterSpacing: 0.2,
-  },
 });
 
 const statStyles = StyleSheet.create({
@@ -397,7 +337,6 @@ const statStyles = StyleSheet.create({
     ...typography.title,
     color: palette.text[0],
     fontVariant: ['tabular-nums'],
-    marginTop: spacing.xxs,
   },
 });
 

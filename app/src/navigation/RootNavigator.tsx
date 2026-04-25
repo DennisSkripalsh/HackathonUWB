@@ -1,6 +1,7 @@
 /**
  * Root navigator: conditional Auth vs Main, with modal routes for the
- * incoming call + in-call screens. Light theme.
+ * incoming call + in-call screens, the Scan modal, and the archive
+ * subroutes pushed from the Archives hub.
  */
 import React, { useEffect, useRef } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -12,10 +13,15 @@ import {
 import { useSession } from '../state';
 import { useCall } from '../state/call';
 import {
+  ArchiveCallsScreen,
   ArchiveDetailScreen,
+  ArchiveImagesScreen,
+  ArchiveVideosScreen,
+  ArchiveWebsitesScreen,
   InCallScreen,
   IncomingCallScreen,
   LoginScreen,
+  ScanScreenStub,
 } from '../ui/screens';
 import { MainTabs } from './MainTabs';
 import { palette } from '../theme';
@@ -55,6 +61,8 @@ export function RootNavigator() {
         ) : (
           <>
             <Stack.Screen name="Main" component={MainTabs} />
+
+            {/* Call lifecycle modals */}
             <Stack.Screen
               name="IncomingCall"
               component={IncomingCallScreen}
@@ -72,12 +80,44 @@ export function RootNavigator() {
                 gestureEnabled: false,
               }}
             />
+
+            {/* Archive subroutes pushed from the Archives hub */}
+            <Stack.Screen
+              name="ArchiveVideos"
+              component={ArchiveVideosScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="ArchiveImages"
+              component={ArchiveImagesScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="ArchiveWebsites"
+              component={ArchiveWebsitesScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
+              name="ArchiveCalls"
+              component={ArchiveCallsScreen}
+              options={{ animation: 'slide_from_right' }}
+            />
             <Stack.Screen
               name="ArchiveDetail"
               component={ArchiveDetailScreen}
               options={{
                 presentation: 'card',
                 animation: 'slide_from_right',
+              }}
+            />
+
+            {/* Scan modal — opened from the elevated center tab button. */}
+            <Stack.Screen
+              name="Scan"
+              component={ScanScreenStub}
+              options={{
+                presentation: 'fullScreenModal',
+                animation: 'slide_from_bottom',
               }}
             />
           </>
