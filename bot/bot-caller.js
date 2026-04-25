@@ -3,6 +3,7 @@ const path = require("path");
 const nodeDataChannel = require("node-datachannel");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
+const { sendVoipPush } = require("./send-voip-push");
 
 function loadEnvLocal() {
   const envPath = path.resolve(__dirname, "..", ".env.local");
@@ -41,6 +42,10 @@ const SUPABASE_ANON_KEY =
 const SIGNALING_EVENT = "signaling";
 const BOT_PEER_ID = "bot-caller";
 const RECEIVER_PEER_ID = process.argv[3] || "device-a";
+
+// VoIP push token for the target device (printed by the app on startup, see Xcode console)
+// Set via CLI arg 4, env var, or hardcode here after first run.
+const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "";
 
 // Audio file to stream (pass as CLI arg or default)
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
@@ -260,7 +265,21 @@ async function main() {
     createdAt: new Date().toISOString(),
   };
 
-  console.log("Sending call invite...");
+  // Send VoIP push to wake the app even when backgrounded/locked
+  if (VOIP_DEVICE_TOKEN) {
+    console.log("Sending VoIP push notification...");
+    try {
+      await sendVoipPush(VOIP_DEVICE_TOKEN, invite);
+      console.log("VoIP push sent successfully");
+    } catch (err) {
+      console.warn("VoIP push failed (falling back to Supabase only):", err.message);
+    }
+  } else {
+    console.warn("No VOIP_DEVICE_TOKEN set — skipping VoIP push (app must be in foreground)");
+  }
+
+  // Also send via Supabase Realtime as fallback (works when app is in foreground)
+  console.log("Sending call invite via Supabase...");
   const sendResult = await inboxChannel.send({
     type: "broadcast",
     event: SIGNALING_EVENT,
