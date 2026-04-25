@@ -1,0 +1,22 @@
+# Ensure consistent line endings on all platforms.
+# Keeps Windows checkouts from generating massive CRLF/LF "diffs"
+# that pollute history and break Mac teammates' linters.
+* text=auto eol=lf
+
+# Native scripts that genuinely need CRLF on Windows
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Gradle wrapper script must stay LF
+gradlew text eol=lf
+
+# Binary file types
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.zip   binary
+*.jar   binary
+*.keystore binary
