@@ -4,6 +4,8 @@
  * Backend ownership stays exactly as their docs describe:
  *   - callService.ts owns Supabase signaling lifecycle + native bridge orchestration
  *   - CallSessionSnapshot is the canonical state object emitted by native CallKit / WebRTC
+ *   - Text-pipeline evidence is a separate evidence stream; we mirror it
+ *     into the archive entry on call end + cache it per call id.
  *
  * This module:
  *   1. Installs the service (`startCallService`) when a session handle exists
@@ -11,12 +13,16 @@
  *      lighter-weight `useCall` store so all our UI components keep working
  *   3. Maps their detailed CallState machine + score/threshold/alertTriggered
  *      into our simpler { state, warningTier } shape
- *   4. Auto-logs flagged calls into our archive store when a real call ends
- *   5. Provides `callActions` — the single place the UI dispatches from.
+ *   4. Subscribes to call-evidence updates from the text pipeline and
+ *      caches them per call id so they can be attached to the archive on end
+ *   5. Auto-logs flagged calls into our archive store when a real call ends
+ *   6. Adds an Android receive fallback so the IncomingCallScreen UI is
+ *      rehearsable on Android dev (no native CallKit module there)
+ *   7. Provides `callActions` — the single place the UI dispatches from.
  *      It routes to the backend during real calls and to our local zustand
  *      logic during scripted demos so both code paths share the same screens.
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   answerCall as svcAnswer,
   declineCall as svcDecline,
@@ -33,6 +39,8 @@ import {
   subscribeToSignalingIssue,
   type CallEvidencePayload,
 } from '../services/callService';
+import { joinInviteInbox } from '../services/signalingService';
+import { isNativeCallBridgeAvailable } from '../bridge/nativeCallBridge';
 import {
   CallState as TheirCallState,
   type CallSessionSnapshot,
@@ -117,8 +125,8 @@ export function useCallBridge(): {
           const evidence = evidenceByCallIdRef.current.get(last.callId);
           const evidenceTranscript =
             evidence?.segments
-              .map((segment) => segment.text.trim())
-              .filter((line) => line.length > 0) ?? [];
+              .map(segment => segment.text.trim())
+              .filter(line => line.length > 0) ?? [];
           const transcript =
             evidenceTranscript.length > 0
               ? Array.from(new Set(evidenceTranscript)).slice(0, 8)
@@ -182,6 +190,8 @@ export function useCallBridge(): {
       trigger();
     });
 
+    // Hydrate any pre-existing call evidence (covers the case where the
+    // text pipeline emitted before the bridge mounted).
     const existingEvidence = getLastCallEvidence();
     if (existingEvidence?.callId) {
       evidenceByCallIdRef.current.set(existingEvidence.callId, existingEvidence);
@@ -191,10 +201,42 @@ export function useCallBridge(): {
       useArchive.getState().upsertEvidence(evidence.callId, evidence);
     });
 
+    // ── Android (and any platform without the native CallKit/WebRTC
+    //    bridge) receive fallback ──
+    // Their callService also subscribes to the inbox and tries to call
+    // nativeReportIncomingCall, which throws on Android. We attach a
+    // parallel listener here that drops the invite straight into our
+    // local zustand store so IncomingCallScreen can pop up regardless,
+    // letting the receive UI be rehearsed end-to-end on Android dev.
+    let inboxFallbackUnsub: (() => void) | null = null;
+    if (!isNativeCallBridgeAvailable()) {
+      void joinInviteInbox(handle, invite => {
+        // Avoid double-firing if a real call session is already active.
+        const cur = useCall.getState();
+        if (cur.state !== 'idle') return;
+        useCall.getState().ring({
+          handle: invite.callerId,
+          displayName: invite.callerId,
+          number: invite.callerId,
+        });
+      })
+        .then(unsub => {
+          inboxFallbackUnsub = unsub;
+        })
+        .catch(e => {
+          // Surface as a signaling issue so the user can see why receive
+          // isn't working in dev (e.g., bad Supabase env).
+          issueRef.current =
+            e?.userMessage ?? e?.message ?? 'Inbox subscribe failed.';
+          trigger();
+        });
+    }
+
     return () => {
       unsubSession();
       unsubIssue();
       unsubEvidence();
+      inboxFallbackUnsub?.();
       evidenceByCallIdRef.current.clear();
       stopCallService();
     };
@@ -252,8 +294,6 @@ export const callActions = {
 };
 
 // ---- internal: tiny re-render trigger for the signaling-issue ref ----
-
-import { useState, useCallback } from 'react';
 
 function useTriggerSignalingRender(
   _ref: React.MutableRefObject<Set<(v: string | null) => void>>,

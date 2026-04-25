@@ -2,7 +2,12 @@
  * @format
  */
 
-// Must be the first import — sets up gesture handler native module bindings.
+// Polyfill global URL with a spec-compliant implementation BEFORE anything
+// else runs — Supabase's RealtimeClient mutates URL.protocol, which RN's
+// built-in URL exposes only as a getter and would otherwise throw.
+import 'react-native-url-polyfill/auto';
+
+// Must be very early — sets up gesture handler native module bindings.
 import 'react-native-gesture-handler';
 
 import { AppRegistry } from 'react-native';

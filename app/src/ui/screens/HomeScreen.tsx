@@ -1,56 +1,46 @@
 /**
- * HomeScreen — protection status + real-call dialer + scripted demo controls.
+ * HomeScreen — protection status + recent flagged calls + floating Place-call FAB.
  *
- * Real call section runs through teammates' callService (Supabase signaling
- * + native CallKit/WebRTC). Demo section drives our local zustand store
- * for offline rehearsal and as a demo-day backup.
+ * Demo controls live in the Settings tab.
+ * Real outgoing calls are placed via a bottom-sheet modal launched from
+ * the FAB at the bottom-right of the screen.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { GlassButton, GlassCard } from '../../components/glass';
-import { callActions, useArchive, useCall, useSession } from '../../state';
-import { palette, radii, spacing, typography } from '../../theme';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { GlassCard } from '../../components/glass';
+import { useArchive, useSession } from '../../state';
+import {
+  elevation,
+  palette,
+  radii,
+  spacing,
+  typography,
+} from '../../theme';
+import type { RootStackParamList } from '../../navigation/types';
+import type { FlaggedCall } from '../../state';
+import { PlaceCallSheet } from './PlaceCallSheet';
+
+type Nav = NativeStackNavigationProp<RootStackParamList>;
 
 export function HomeScreen() {
   const handle = useSession(s => s.handle);
-  const signOut = useSession(s => s.signOut);
-  const flaggedCount = useArchive(s => s.flaggedCalls.length);
+  const calls = useArchive(s => s.flaggedCalls);
+  const flaggedCount = calls.length;
+  const navigation = useNavigation<Nav>();
 
-  const ring = useCall(s => s.ring);
-  const triggerSoft = useCall(s => s.triggerSoft);
-  const triggerHard = useCall(s => s.triggerHard);
-  const startDemoFlow = useCall(s => s.startDemoFlow);
-  const reset = useCall(s => s.reset);
-
-  // Real call form
-  const defaultRemote =
-    handle === 'device-a' ? 'device-b' : handle === 'device-b' ? 'device-a' : 'device-b';
-  const [remotePeerId, setRemotePeerId] = useState(defaultRemote);
-  const [displayName, setDisplayName] = useState('Demo callee');
-  const [placing, setPlacing] = useState(false);
-  const [callError, setCallError] = useState<string | null>(null);
-
-  const onPlaceRealCall = async () => {
-    setCallError(null);
-    setPlacing(true);
-    try {
-      await callActions.place(displayName.trim() || 'Callee', remotePeerId.trim());
-    } catch (e: any) {
-      setCallError(e?.userMessage ?? e?.message ?? 'Could not place call.');
-    } finally {
-      setPlacing(false);
-    }
-  };
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   // Breathing pulse on the status dot.
   const breath = useRef(new Animated.Value(0)).current;
@@ -83,6 +73,19 @@ export function HomeScreen() {
     inputRange: [0, 1],
     outputRange: [0.18, 0.36],
   });
+
+  // FAB intro
+  const fabScale = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(fabScale, {
+      toValue: 1,
+      friction: 6,
+      tension: 90,
+      useNativeDriver: true,
+    }).start();
+  }, [fabScale]);
+
+  const recentCalls = calls.slice(0, 3);
 
   return (
     <View style={styles.bg}>
@@ -118,123 +121,104 @@ export function HomeScreen() {
               Every incoming call is screened in real time for AI voice and
               scam patterns.
             </Text>
+
+            <View style={styles.statusListening}>
+              <View style={styles.listeningDot} />
+              <Text style={styles.statusListeningText}>
+                Listening on @{handle ?? '—'}
+              </Text>
+            </View>
+
             <View style={styles.statusStats}>
               <Stat label="Flagged" value={flaggedCount} />
               <View style={styles.statDivider} />
-              <Stat label="Status" value="Active" valueColor={palette.accent[500]} />
+              <Stat
+                label="Status"
+                value="Active"
+                valueColor={palette.accent[500]}
+              />
             </View>
           </GlassCard>
 
-          {/* ─── Real call section ─── */}
-          <Text style={styles.sectionLabel}>Place a real call</Text>
-          <GlassCard intensity="soft" padding="lg" radius="lg">
-            <Text style={styles.devCaption}>
-              Calls a peer through Supabase signaling + native CallKit/WebRTC.
-              Both devices must be signed in with their handle as the peer id.
-            </Text>
-            <Text style={styles.fieldLabel}>Receiver peer id</Text>
-            <TextInput
-              value={remotePeerId}
-              onChangeText={setRemotePeerId}
-              placeholder="device-b"
-              placeholderTextColor={palette.text[3]}
-              style={styles.input}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!placing}
-            />
-            <Text style={[styles.fieldLabel, { marginTop: spacing.md }]}>
-              Display name (CallKit handle)
-            </Text>
-            <TextInput
-              value={displayName}
-              onChangeText={setDisplayName}
-              placeholder="Demo callee"
-              placeholderTextColor={palette.text[3]}
-              style={styles.input}
-              editable={!placing}
-            />
-            <View style={{ marginTop: spacing.lg }}>
-              <GlassButton
-                label={placing ? 'Placing call…' : '☎  Place call'}
-                variant="primary"
-                size="lg"
-                onPress={onPlaceRealCall}
-                disabled={placing || remotePeerId.trim().length === 0}
-              />
-            </View>
-            {callError ? (
-              <View style={styles.errorBanner}>
-                <Text style={styles.errorBannerText}>{callError}</Text>
-              </View>
-            ) : null}
-          </GlassCard>
-
-          {/* ─── Demo controls ─── */}
-          <Text style={styles.sectionLabel}>Demo controls</Text>
-          <GlassCard intensity="soft" padding="lg" radius="lg">
-            <Text style={styles.devCaption}>
-              Use these to rehearse the demo without a real call.
-              Backend syncing pauses while a scripted demo is running.
-            </Text>
-            <View style={styles.devActions}>
-              <GlassButton
-                label="▶  Run full scripted demo"
-                variant="primary"
-                size="lg"
-                onPress={startDemoFlow}
-              />
-              <Text style={styles.devHint}>
-                Triggers ringing → answer → score climbs through soft warning
-                (~6s) and hard warning (~12s) automatically.
+          <Text style={styles.sectionLabel}>Recent flagged</Text>
+          {recentCalls.length === 0 ? (
+            <GlassCard intensity="soft" padding="lg" radius="lg">
+              <Text style={styles.emptyText}>
+                No flagged calls yet. You're protected.
               </Text>
+            </GlassCard>
+          ) : (
+            <View style={styles.recentList}>
+              {recentCalls.map(call => (
+                <Pressable
+                  key={call.id}
+                  onPress={() =>
+                    navigation.navigate('ArchiveDetail', { id: call.id })
+                  }
+                  style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+                >
+                  <RecentRow item={call} />
+                </Pressable>
+              ))}
             </View>
-            <View style={styles.divider} />
-            <View style={styles.devActions}>
-              <GlassButton
-                label="Simulate incoming call"
-                variant="glass"
-                size="md"
-                onPress={() =>
-                  ring({
-                    handle: 'unknown',
-                    displayName: 'Unknown caller',
-                    number: '+1 (415) 555-0114',
-                  })
-                }
-              />
-              <GlassButton
-                label="Trigger soft warning"
-                variant="glass"
-                size="md"
-                onPress={triggerSoft}
-              />
-              <GlassButton
-                label="Trigger hard warning"
-                variant="danger"
-                size="md"
-                onPress={triggerHard}
-              />
-              <GlassButton
-                label="Reset call state"
-                variant="secondary"
-                size="md"
-                onPress={reset}
-              />
-            </View>
-          </GlassCard>
+          )}
 
-          <View style={styles.signOutWrap}>
-            <GlassButton
-              label="Sign out"
-              variant="secondary"
-              size="md"
-              onPress={signOut}
-            />
-          </View>
+          <Text style={styles.demoHint}>
+            Demo controls live in the Settings tab.
+          </Text>
         </ScrollView>
       </SafeAreaView>
+
+      {/* Floating "📞 New call" pill — anchored bottom-right above the tab bar */}
+      <View style={styles.fabAnchor} pointerEvents="box-none">
+        <Animated.View style={{ transform: [{ scale: fabScale }] }}>
+          <Pressable
+            onPress={() => setSheetOpen(true)}
+            style={({ pressed }) => [
+              styles.fab,
+              elevation.lg,
+              { opacity: pressed ? 0.9 : 1 },
+            ]}
+            android_ripple={{ color: 'rgba(255,255,255,0.18)' }}
+          >
+            <Text style={styles.fabGlyph}>☎</Text>
+            <Text style={styles.fabLabel}>New call</Text>
+          </Pressable>
+        </Animated.View>
+      </View>
+
+      <PlaceCallSheet
+        visible={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+      />
     </View>
+  );
+}
+
+function RecentRow({ item }: { item: FlaggedCall }) {
+  const tierColor =
+    item.tier === 'hard' ? palette.warn.hard : palette.warn.soft;
+  return (
+    <GlassCard intensity="soft" padding="md" radius="md">
+      <View style={recentStyles.row}>
+        <View style={[recentStyles.avatar, { borderColor: tierColor }]}>
+          <Text style={recentStyles.avatarGlyph}>?</Text>
+        </View>
+        <View style={recentStyles.body}>
+          <Text style={recentStyles.caller} numberOfLines={1}>
+            {item.caller.displayName}
+          </Text>
+          <Text style={recentStyles.meta} numberOfLines={1}>
+            {item.date}
+          </Text>
+        </View>
+        <View style={[recentStyles.pill, { borderColor: tierColor }]}>
+          <Text style={[recentStyles.pillLabel, { color: tierColor }]}>
+            {item.tier === 'hard' ? 'Scam' : 'Caution'}
+          </Text>
+        </View>
+      </View>
+    </GlassCard>
   );
 }
 
@@ -313,6 +297,27 @@ const styles = StyleSheet.create({
     color: palette.text[1],
     textAlign: 'center',
   },
+  statusListening: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    backgroundColor: palette.accent[50],
+    borderRadius: radii.pill,
+  },
+  listeningDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: palette.accent[500],
+  },
+  statusListeningText: {
+    ...typography.micro,
+    color: palette.accent[500],
+    fontWeight: '600',
+  },
   statusStats: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -336,62 +341,50 @@ const styles = StyleSheet.create({
     marginBottom: -spacing.sm,
     paddingHorizontal: spacing.xs,
   },
-  devCaption: {
-    ...typography.caption,
+  emptyText: {
+    ...typography.body,
     color: palette.text[2],
-    marginBottom: spacing.lg,
+    textAlign: 'center',
+    paddingVertical: spacing.md,
   },
-  devHint: {
-    ...typography.micro,
-    color: palette.text[3],
-    marginTop: spacing.xs,
-  },
-  devActions: {
+  recentList: {
     gap: spacing.sm,
   },
-  divider: {
-    height: 1,
-    backgroundColor: palette.hairline,
-    marginVertical: spacing.lg,
-  },
-  fieldLabel: {
+  demoHint: {
     ...typography.micro,
-    color: palette.text[2],
-    textTransform: 'uppercase',
-    marginBottom: spacing.sm,
-  },
-  input: {
-    ...typography.body,
-    color: palette.text[0],
-    backgroundColor: palette.surface[2],
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderWidth: 1,
-    borderColor: palette.hairline,
-  },
-  errorBanner: {
-    marginTop: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    backgroundColor: 'rgba(208, 74, 63, 0.10)',
-    borderColor: palette.warn.hard,
-    borderWidth: 1,
-    borderRadius: radii.md,
-  },
-  errorBannerText: {
-    ...typography.caption,
-    color: palette.warn.hard,
-  },
-  signOutWrap: {
+    color: palette.text[3],
+    textAlign: 'center',
     marginTop: spacing.lg,
+  },
+  fabAnchor: {
+    position: 'absolute',
+    right: spacing.xl,
+    bottom: 96, // clears the floating tab bar (height 64 + bottom 24 = ~88)
+  },
+  fab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: palette.accent[500],
+    overflow: 'hidden',
+  },
+  fabGlyph: {
+    color: '#FFFFFF',
+    fontSize: 18,
+  },
+  fabLabel: {
+    ...typography.bodyStrong,
+    color: '#FFFFFF',
+    fontSize: 16,
+    letterSpacing: 0.2,
   },
 });
 
 const statStyles = StyleSheet.create({
-  col: {
-    alignItems: 'center',
-  },
+  col: { alignItems: 'center' },
   label: {
     ...typography.micro,
     color: palette.text[2],
@@ -402,5 +395,48 @@ const statStyles = StyleSheet.create({
     color: palette.text[0],
     fontVariant: ['tabular-nums'],
     marginTop: spacing.xxs,
+  },
+});
+
+const recentStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  avatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: palette.surface[2],
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+  },
+  avatarGlyph: {
+    color: palette.text[1],
+    fontWeight: '300',
+    fontSize: 15,
+  },
+  body: { flex: 1 },
+  caller: {
+    ...typography.bodyStrong,
+    color: palette.text[0],
+  },
+  meta: {
+    ...typography.micro,
+    color: palette.text[2],
+    marginTop: 2,
+  },
+  pill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  pillLabel: {
+    ...typography.micro,
+    fontWeight: '700',
+    textTransform: 'uppercase',
   },
 });
