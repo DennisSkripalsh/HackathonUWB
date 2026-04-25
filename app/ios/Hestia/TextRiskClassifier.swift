@@ -503,13 +503,11 @@ public final class TextRiskClassifier {
         // Many models do not expose class labels in metadata at runtime.
         // Return empty when unavailable and rely on dictionary/scalar/class label paths.
         guard let classLabels = model.modelDescription.classLabels else { return [] }
-        if classLabels.type == .string {
-            return [classLabels.stringValue]
+        return classLabels.compactMap { label in
+            if let s = label as? String { return s }
+            if let n = label as? Int64 { return String(n) }
+            return nil
         }
-        if classLabels.type == .int64 {
-            return [String(classLabels.int64Value)]
-        }
-        return []
     }
 
     private func normalizeRawProbability(_ value: Double) -> Double {
