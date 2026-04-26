@@ -194,7 +194,7 @@ public final class TextRiskClassifier {
                             TextRiskModelOutput(
                                 aiTextProb: aiProb,
                                 fraudProb: fraudProb,
-                                confidence: 0.35,
+                                confidence: aiModelProb != nil || fraudModelProb != nil ? 0.55 : 0.45,
                                 reasonTags: [],
                                 reasonText: "",
                                 modelId: aiModelProb != nil || fraudModelProb != nil ? "coreml" : "heuristic",
@@ -231,7 +231,7 @@ public final class TextRiskClassifier {
                 TextRiskModelOutput(
                     aiTextProb: aiProb,
                     fraudProb: fraudProb,
-                    confidence: 0.35,
+                    confidence: aiModelProb != nil || fraudModelProb != nil ? 0.55 : 0.45,
                     reasonTags: [],
                     reasonText: "",
                     modelId: aiModelProb != nil || fraudModelProb != nil ? "coreml" : "heuristic",
