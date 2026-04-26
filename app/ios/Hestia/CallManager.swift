@@ -349,7 +349,23 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         isAudioSessionActive = true
-        configureRTCAudioSessionForCallKit()
+
+        // Configure category/mode WITHOUT touching activation — CallKit
+        // already activated the session before calling us. Manual setActive
+        // here fights CallKit's ownership and was producing audio routing
+        // failures.
+        configureRTCAudioSessionCategoryOnly()
+
+        #if canImport(WebRTC)
+        // CRITICAL: forward the activated session to the WebRTC ADM so it
+        // binds to the system audio session CallKit just handed us.
+        // Without this, the ADM's AudioUnit fails to configure its stream
+        // format (kAudioUnitProperty_StreamFormat → Code=-50 paramErr) and
+        // no audio plays out the speaker even though PCM is decoded.
+        let rtcSession = RTCAudioSession.sharedInstance()
+        rtcSession.audioSessionDidActivate(audioSession)
+        #endif
+
         WebRTCManager.shared.setAudioEnabled(true)
         applyPreferredOutputRouteIfPossible()
         syncSpeakerStateFromAudioRoute()
@@ -358,9 +374,18 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     }
 
     public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
-        _ = audioSession
         isAudioSessionActive = false
+
+        // Disable audio first, then notify the ADM the session is going
+        // away. Reverse order from didActivate.
         WebRTCManager.shared.setAudioEnabled(false)
+
+        #if canImport(WebRTC)
+        // Mirror of audioSessionDidActivate — release the ADM's binding
+        // to the system session so the next call can rebuild cleanly.
+        RTCAudioSession.sharedInstance().audioSessionDidDeactivate(audioSession)
+        #endif
+
         updateSpeakerOn(false)
         logRouteDebug("didDeactivate", reason: nil)
     }
@@ -684,7 +709,12 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         }
     }
 
-    private func configureRTCAudioSessionForCallKit() {
+    /// Configure category + mode only. Does NOT activate the session —
+    /// CallKit owns activation via `provider(_:didActivate:)`. Calling
+    /// `setActive(true)` here was the cause of the kAudioUnitProperty_StreamFormat
+    /// (Code=-50) failure: WebRTC's ADM and CallKit were both trying to
+    /// own the audio session at the same time.
+    private func configureRTCAudioSessionCategoryOnly() {
         #if canImport(WebRTC)
         let rtcSession = RTCAudioSession.sharedInstance()
         rtcSession.lockForConfiguration()
@@ -692,13 +722,20 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             try rtcSession.setCategory(.playAndRecord,
                                        with: [.allowBluetooth, .allowBluetoothA2DP])
             try rtcSession.setMode(.voiceChat)
-            try rtcSession.setActive(true)
-            NSLog("[CallManager] RTCAudioSession configured for CallKit")
+            // INTENTIONALLY NO setActive(true) — CallKit already did, and
+            // calling it here causes route conflicts.
+            NSLog("[CallManager] RTCAudioSession category=playAndRecord mode=voiceChat (no manual activate)")
         } catch {
             NSLog("[CallManager] RTCAudioSession configure failed: %@", error.localizedDescription)
         }
         rtcSession.unlockForConfiguration()
         #endif
+    }
+
+    /// Legacy alias kept for any other call sites that still reference the
+    /// old name. Routes to the new no-activate configurator.
+    private func configureRTCAudioSessionForCallKit() {
+        configureRTCAudioSessionCategoryOnly()
     }
 
     private func configureVoipAudioSession(_ audioSession: AVAudioSession) {
