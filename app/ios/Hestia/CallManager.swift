@@ -2,6 +2,10 @@ import AVFoundation
 import CallKit
 import Foundation
 
+#if canImport(WebRTC)
+import WebRTC
+#endif
+
 /// Receives canonical `CallSessionSnapshot` updates for forwarding to React Native (or tests).
 public protocol CallKitEventSink: AnyObject {
     func sendCallSessionUpdated(_ snapshot: CallSessionSnapshot)
@@ -156,6 +160,12 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     /// Report a new incoming call to the system (native incoming UI).
     public func reportIncomingCall(callId: String?, handle: String, peerId: String) {
+        // Prevent double-reporting: if we already have an active call with this callId, skip.
+        if let callId, let existing = UUID(uuidString: callId),
+           existing == activeCallUUID, session.state != .idle, session.state != .ended, session.state != .failed {
+            NSLog("[CallManager] reportIncomingCall skipped: already active for %@", callId)
+            return
+        }
         cancelPendingTerminalReset()
         let uuid = uuidForNewCall(callId)
         activeCallUUID = uuid
@@ -339,8 +349,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         isAudioSessionActive = true
+        configureRTCAudioSessionForCallKit()
         WebRTCManager.shared.setAudioEnabled(true)
-        configureVoipAudioSession(audioSession)
         applyPreferredOutputRouteIfPossible()
         syncSpeakerStateFromAudioRoute()
         logRouteDebug("didActivate applied", reason: nil)
@@ -633,7 +643,11 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             syncSpeakerStateFromAudioRoute()
         case .categoryChange, .routeConfigurationChange, .noSuitableRouteForCategory:
             if isAudioSessionActive {
+                // When WebRTC is linked, RTCAudioSession manages the audio session —
+                // do NOT reconfigure AVAudioSession directly on route changes.
+                #if !canImport(WebRTC)
                 configureVoipAudioSession(audioSession)
+                #endif
                 applyPreferredOutputRouteIfPossible()
             }
             syncSpeakerStateFromAudioRoute()
@@ -643,6 +657,23 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             applyPreferredOutputRouteIfPossible()
             syncSpeakerStateFromAudioRoute()
         }
+    }
+
+    private func configureRTCAudioSessionForCallKit() {
+        #if canImport(WebRTC)
+        let rtcSession = RTCAudioSession.sharedInstance()
+        rtcSession.lockForConfiguration()
+        do {
+            try rtcSession.setCategory(.playAndRecord,
+                                       with: [.allowBluetooth, .allowBluetoothA2DP])
+            try rtcSession.setMode(.voiceChat)
+            try rtcSession.setActive(true)
+            NSLog("[CallManager] RTCAudioSession configured for CallKit")
+        } catch {
+            NSLog("[CallManager] RTCAudioSession configure failed: %@", error.localizedDescription)
+        }
+        rtcSession.unlockForConfiguration()
+        #endif
     }
 
     private func configureVoipAudioSession(_ audioSession: AVAudioSession) {
