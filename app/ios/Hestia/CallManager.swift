@@ -36,6 +36,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     private var audioRouteObserver: NSObjectProtocol?
     private var isAudioSessionActive = false
     private var preferredSpeakerOn = false
+    private var hasExplicitSpeakerPreference = false
     private var lastRouteLogSignature: String?
     /// Outgoing offerer flow is gated until remote publishes `call.accepted`.
     private var outgoingPeerAccepted = false
@@ -170,6 +171,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         let uuid = uuidForNewCall(callId)
         activeCallUUID = uuid
         outgoingPeerAccepted = false
+        preferredSpeakerOn = true
+        hasExplicitSpeakerPreference = false
         NotificationManager.shared.beginCall(callId: uuid.uuidString)
         NotificationManager.shared.requestAuthorizationIfNeeded()
 
@@ -213,6 +216,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         let uuid = uuidForNewCall(callId)
         activeCallUUID = uuid
         outgoingPeerAccepted = false
+        preferredSpeakerOn = true
+        hasExplicitSpeakerPreference = false
         NotificationManager.shared.beginCall(callId: uuid.uuidString)
         NotificationManager.shared.requestAuthorizationIfNeeded()
 
@@ -267,6 +272,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     /// Updates audio route and emits session snapshots for JS.
     public func setSpeakerOn(_ on: Bool) {
+        hasExplicitSpeakerPreference = true
         preferredSpeakerOn = on
         logRouteDebug("speaker intent updated to \(on ? "ON" : "OFF")", reason: nil)
         applyPreferredOutputRouteIfPossible()
@@ -299,7 +305,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     public func providerDidReset(_ provider: CXProvider) {
         cancelPendingTerminalReset()
         isAudioSessionActive = false
-        preferredSpeakerOn = false
+        preferredSpeakerOn = true
+        hasExplicitSpeakerPreference = false
         tearDownMediaShellForCallEnd()
         NotificationManager.shared.resetForCallEnd()
         activeCallUUID = nil
@@ -367,7 +374,9 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         // routing to the receiver/earpiece (overrideOutputAudioPort(.none)
         // under .voiceChat) means audio plays into a 1cm hole at the top
         // of the phone and is inaudible unless held to the ear.
-        preferredSpeakerOn = true
+        if !hasExplicitSpeakerPreference {
+            preferredSpeakerOn = true
+        }
 
         // Apply the route override BEFORE starting the ADM AudioUnit, so
         // the AU initializes against the final route. Changing route
@@ -627,7 +636,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     private func failSession(message: String) {
         tearDownMediaShellForCallEnd()
         NotificationManager.shared.resetForCallEnd()
-        preferredSpeakerOn = false
+        preferredSpeakerOn = true
+        hasExplicitSpeakerPreference = false
         var next = session
         next.state = .failed
         next.isSpeakerOn = false
@@ -650,7 +660,8 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     private func finalizeEndedCall() {
         tearDownMediaShellForCallEnd()
         NotificationManager.shared.resetForCallEnd()
-        preferredSpeakerOn = false
+        preferredSpeakerOn = true
+        hasExplicitSpeakerPreference = false
         var next = session
         next.state = .ended
         next.endedAt = Self.nowMillis()
@@ -753,7 +764,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         rtcSession.lockForConfiguration()
         do {
             try rtcSession.setCategory(.playAndRecord,
-                                       with: [.allowBluetooth, .allowBluetoothA2DP])
+                                       with: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker])
             try rtcSession.setMode(.voiceChat)
             // INTENTIONALLY NO setActive(true) — CallKit already did, and
             // calling it here causes route conflicts.
@@ -791,6 +802,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         guard isAudioSessionActive else { return }
         let audioSession = AVAudioSession.sharedInstance()
         let route = audioSession.currentRoute
+        let shouldUseSpeaker = hasExplicitSpeakerPreference ? preferredSpeakerOn : true
         if Self.routeHasExternalOutput(route) {
             do {
                 try audioSession.overrideOutputAudioPort(.none)
@@ -800,9 +812,18 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             logRouteDebug("external output active; preserved speaker intent=\(preferredSpeakerOn)", reason: nil, route: route)
             return
         }
+        let isSpeakerRoute = route.outputs.contains(where: { $0.portType == .builtInSpeaker })
+        if shouldUseSpeaker && isSpeakerRoute {
+            logRouteDebug("speaker already active; skipping override", reason: nil, route: route)
+            return
+        }
+        if !shouldUseSpeaker && !isSpeakerRoute {
+            logRouteDebug("receiver already active; skipping override", reason: nil, route: route)
+            return
+        }
         do {
-            try audioSession.overrideOutputAudioPort(preferredSpeakerOn ? .speaker : .none)
-            logRouteDebug("applied preferred speaker=\(preferredSpeakerOn)", reason: nil, route: audioSession.currentRoute)
+            try audioSession.overrideOutputAudioPort(shouldUseSpeaker ? .speaker : .none)
+            logRouteDebug("applied preferred speaker=\(shouldUseSpeaker)", reason: nil, route: audioSession.currentRoute)
         } catch {
             logRouteDebug("overrideOutputAudioPort failed: \(error.localizedDescription)", reason: nil, route: route)
         }

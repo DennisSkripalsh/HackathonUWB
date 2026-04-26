@@ -14,8 +14,11 @@ import Video from 'react-native-video';
 import { subscribeToDemoAudio } from '../services/demoAudio';
 
 // Bundled by Metro. Path is relative to THIS file.
+// AIMasonScam = grandparent / family-emergency scam recording. Pairs
+// with the script in src/state/call.ts which times caller "Mason"'s
+// emotional escalation against the score progression.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const SCAM_DEMO_MP3 = require('../assets/scam_demo.mp3');
+const SCAM_DEMO_MP3 = require('../assets/AIMasonScam.mp3');
 
 export function HiddenDemoAudioPlayer() {
   const [playing, setPlaying] = useState(false);

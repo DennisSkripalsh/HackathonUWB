@@ -124,6 +124,10 @@ public final class WebRTCManager: NSObject {
     private var deferredRemoteSignaling: [(kind: String, payload: [String: Any])] = []
     private let reconnectGraceTimeout: TimeInterval = 15
     private var reconnectTimeoutWorkItem: DispatchWorkItem?
+    private var localIceGeneratedCount = 0
+    private var remoteIceQueuedCount = 0
+    private var remoteIceAppliedCount = 0
+    private var signalingEventCount = 0
 #endif
 
     private override init() {
@@ -135,12 +139,26 @@ public final class WebRTCManager: NSObject {
     /// Store ICE servers for the next peer connection. Does not start networking until `bootstrapPeerFactoryIfNeeded`.
     public func configure(iceServerUrls: [String]) {
         configuredIceServerUrls = iceServerUrls
+        NSLog(
+            "[WebRTCManager] configure(iceServerUrls:) count=%d urls=%@",
+            iceServerUrls.count,
+            iceServerUrls.joined(separator: ",")
+        )
     }
 
     /// Store full ICE server configs (including TURN username/credential).
     /// Use this for cross-network calls — STUN alone fails behind symmetric NAT.
     public func configure(iceServers: [IceServerConfig]) {
         configuredIceServers = iceServers
+        let summary = iceServers.map { server in
+            let auth = (server.username != nil && server.credential != nil) ? "auth" : "noauth"
+            return "\(server.urls.joined(separator: "|"))[\(auth)]"
+        }.joined(separator: ",")
+        NSLog(
+            "[WebRTCManager] configure(iceServers:) count=%d summary=%@",
+            iceServers.count,
+            summary
+        )
     }
 
     /// Creates encoder/decoder factories and `RTCPeerConnectionFactory` when WebRTC is linked.
@@ -288,15 +306,21 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
 
     fileprivate func bootstrapPeerFactoryIfNeededImpl() {
         if rtcFactory != nil {
+            NSLog("[WebRTCManager] bootstrapPeerFactoryIfNeededImpl reuse existing factory")
             transition(to: .factoryReady)
             return
         }
         RTCInitializeSSL()
-        // When using CallKit, WebRTC must not manage the audio session itself.
-        // We set useManualAudio=true and toggle isAudioEnabled when CallKit activates/deactivates.
+        // Let WebRTC own its audio device module playout path.
+        // Manual mode was causing "decode works but inaudible playout" on device.
         let rtcAudioSession = RTCAudioSession.sharedInstance()
-        rtcAudioSession.useManualAudio = true
-        rtcAudioSession.isAudioEnabled = false
+        rtcAudioSession.useManualAudio = false
+        rtcAudioSession.isAudioEnabled = true
+        NSLog(
+            "[WebRTCManager] bootstrapPeerFactoryIfNeededImpl init SSL + factory (manualAudio=%@ audioEnabled=%@)",
+            rtcAudioSession.useManualAudio ? "true" : "false",
+            rtcAudioSession.isAudioEnabled ? "true" : "false"
+        )
         rtcFactory = RTCPeerConnectionFactory()
         transition(to: .factoryReady)
     }
@@ -311,10 +335,17 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
     fileprivate func createPeerConnectionAndLocalAudioImpl() {
         bootstrapPeerFactoryIfNeededImpl()
         guard let factory = rtcFactory else {
+            NSLog("[WebRTCManager] createPeerConnectionAndLocalAudioImpl FAILED: factory missing")
             transition(to: .failed)
             return
         }
 
+        NSLog(
+            "[WebRTCManager] createPeerConnectionAndLocalAudioImpl begin role=%@ configuredIceServers=%d configuredIceUrls=%d",
+            pendingOffererRole ? "offerer" : "answerer",
+            configuredIceServers.count,
+            configuredIceServerUrls.count
+        )
         closePeerConnectionAndTracks()
 
         let config = RTCConfiguration()
@@ -341,6 +372,15 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             config.iceServers = [RTCIceServer(urlStrings: ["stun:stun.l.google.com:19302"])]
         }
         config.sdpSemantics = .unifiedPlan
+        let iceSummary = config.iceServers.map { server in
+            server.urlStrings.joined(separator: "|")
+        }.joined(separator: ",")
+        NSLog(
+            "[WebRTCManager] peer config prepared iceServers=%d summary=%@ sdpSemantics=%@",
+            config.iceServers.count,
+            iceSummary,
+            String(describing: config.sdpSemantics.rawValue)
+        )
 
         let constraints = RTCMediaConstraints(
             mandatoryConstraints: nil,
@@ -348,22 +388,33 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         )
 
         guard let pc = factory.peerConnection(with: config, constraints: constraints, delegate: self) else {
+            NSLog("[WebRTCManager] createPeerConnectionAndLocalAudioImpl FAILED: peerConnection alloc returned nil")
             transition(to: .failed)
             return
         }
         peerConnection = pc
+        localIceGeneratedCount = 0
+        remoteIceQueuedCount = 0
+        remoteIceAppliedCount = 0
+        signalingEventCount = 0
 
         let sendPath = WebRTCLocalAudioSendPath()
         sendPath.build(factory: factory, trackId: "local_audio_0")
         sendPath.attach(to: pc, streamId: "local_stream")
         sendPath.audioTrack?.isEnabled = !localMicrophoneMuted
         localAudioSendPath = sendPath
+        NSLog(
+            "[WebRTCManager] local send path attached streamId=local_stream micMuted=%@",
+            localMicrophoneMuted ? "true" : "false"
+        )
 
         remoteAudioReceivePath = WebRTCRemoteAudioReceivePath()
+        NSLog("[WebRTCManager] remote receive path instantiated")
 
         negotiationRole = pendingOffererRole ? .offerer : .answerer
         cancelReconnectTimeout()
         transition(to: .peerCreated)
+        NSLog("[WebRTCManager] transition -> peerCreated role=%@", negotiationRole == .offerer ? "offerer" : "answerer")
 
         processDeferredSignalingChain { [weak self] in
             guard let self, let pc = self.peerConnection else { return }
@@ -437,8 +488,20 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             completion(WebRTCManagerImplError.invalidSdpType(description.type))
             return
         }
+        NSLog(
+            "[WebRTCManager] setLocalDescription start type=%@ sdpLen=%lu",
+            description.type,
+            UInt(description.sdp.utf8.count)
+        )
         let sdp = RTCSessionDescription(type: type, sdp: description.sdp)
-        pc.setLocalDescription(sdp, completionHandler: completion)
+        pc.setLocalDescription(sdp) { err in
+            if let err {
+                NSLog("[WebRTCManager] setLocalDescription completion ERROR: %@", err.localizedDescription)
+            } else {
+                NSLog("[WebRTCManager] setLocalDescription completion OK type=%@", description.type)
+            }
+            completion(err)
+        }
     }
 
     fileprivate func setRemoteDescriptionImpl(
@@ -453,10 +516,19 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             completion(WebRTCManagerImplError.invalidSdpType(description.type))
             return
         }
+        NSLog(
+            "[WebRTCManager] setRemoteDescription start type=%@ sdpLen=%lu pendingRemoteIce=%d",
+            description.type,
+            UInt(description.sdp.utf8.count),
+            pendingRemoteIceUntilDescription.count
+        )
         let sdp = RTCSessionDescription(type: type, sdp: description.sdp)
         pc.setRemoteDescription(sdp) { err in
             if err == nil {
+                NSLog("[WebRTCManager] setRemoteDescription completion OK type=%@ -> draining pending ICE count=%d", description.type, self.pendingRemoteIceUntilDescription.count)
                 self.drainPendingRemoteIce()
+            } else {
+                NSLog("[WebRTCManager] setRemoteDescription completion ERROR: %@", err?.localizedDescription ?? "unknown")
             }
             completion(err)
         }
@@ -470,12 +542,30 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             sdpMid: candidate.sdpMid
         )
         pc.add(ice)
+        remoteIceAppliedCount += 1
+        if remoteIceAppliedCount <= 10 || remoteIceAppliedCount % 50 == 0 {
+            NSLog(
+                "[WebRTCManager] applied remote ICE #%d mid=%@ mLine=%d candLen=%d",
+                remoteIceAppliedCount,
+                candidate.sdpMid ?? "nil",
+                candidate.sdpMLineIndex ?? -1,
+                candidate.candidate?.count ?? 0
+            )
+        }
     }
 
     fileprivate func enqueueOrApplyRemoteIce(_ candidate: WebRTCIceCandidateInit) {
         guard let pc = peerConnection else { return }
         if pc.remoteDescription == nil {
             pendingRemoteIceUntilDescription.append(candidate)
+            remoteIceQueuedCount += 1
+            if remoteIceQueuedCount <= 10 || remoteIceQueuedCount % 50 == 0 {
+                NSLog(
+                    "[WebRTCManager] queued remote ICE #%d (remoteDescription not set yet) queueDepth=%d",
+                    remoteIceQueuedCount,
+                    pendingRemoteIceUntilDescription.count
+                )
+            }
             return
         }
         applyIceCandidateNow(candidate)
@@ -484,6 +574,9 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
     fileprivate func drainPendingRemoteIce() {
         let batch = pendingRemoteIceUntilDescription
         pendingRemoteIceUntilDescription.removeAll()
+        if !batch.isEmpty {
+            NSLog("[WebRTCManager] draining pending remote ICE batch count=%d", batch.count)
+        }
         for c in batch {
             applyIceCandidateNow(c)
         }
@@ -491,8 +584,23 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
 
     fileprivate func enqueueOrApplyRemoteSignaling(kind: String, payload: [String: Any]) {
         guard ["sdp.offer", "sdp.answer", "ice.candidate"].contains(kind) else { return }
+        signalingEventCount += 1
+        if signalingEventCount <= 20 || signalingEventCount % 50 == 0 {
+            NSLog(
+                "[WebRTCManager] inbound signaling #%d kind=%@ deferredDepth=%d hasPC=%@",
+                signalingEventCount,
+                kind,
+                deferredRemoteSignaling.count,
+                peerConnection == nil ? "false" : "true"
+            )
+        }
         guard peerConnection != nil else {
             deferredRemoteSignaling.append((kind, payload))
+            NSLog(
+                "[WebRTCManager] signaling deferred kind=%@ newDeferredDepth=%d",
+                kind,
+                deferredRemoteSignaling.count
+            )
             return
         }
         applyRemoteSignalingEntry(kind: kind, payload: payload) {}
@@ -505,6 +613,11 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             return
         }
         let entry = deferredRemoteSignaling.removeFirst()
+        NSLog(
+            "[WebRTCManager] processing deferred signaling kind=%@ remaining=%d",
+            entry.kind,
+            deferredRemoteSignaling.count
+        )
         applyRemoteSignalingEntry(kind: entry.kind, payload: entry.payload) { [weak self] in
             self?.processDeferredSignalingChain(completion: completion)
         }
@@ -522,6 +635,7 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         switch kind {
         case "ice.candidate":
             guard let parsed = Self.parseIceCandidate(from: payload) else {
+                NSLog("[WebRTCManager] ice.candidate payload parse failed keys=%@", payload.keys.sorted().joined(separator: ","))
                 done()
                 return
             }
@@ -584,10 +698,12 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
     }
 
     fileprivate func runCreateOfferAndSetLocal() {
+        NSLog("[WebRTCManager] creating local offer (offerer role)")
         createOfferImpl { [weak self] offer, err in
             guard let self, let offer, err == nil else { return }
             self.setLocalDescriptionImpl(offer) { err2 in
                 guard err2 == nil else { return }
+                NSLog("[WebRTCManager] local offer set; emitting to signaling")
                 self.delegate?.webRTCManager(self, didProduceLocalSessionDescription: offer)
             }
         }
@@ -616,6 +732,12 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
     /// Drops media senders without destroying the peer connection factory.
     fileprivate func closePeerConnectionAndTracks() {
         cancelReconnectTimeout()
+        NSLog(
+            "[WebRTCManager] closePeerConnectionAndTracks role=%@ pendingRemoteIce=%d deferredSignaling=%d",
+            String(describing: negotiationRole),
+            pendingRemoteIceUntilDescription.count,
+            deferredRemoteSignaling.count
+        )
         negotiationRole = nil
         pendingRemoteIceUntilDescription.removeAll()
         remoteAudioReceivePath?.teardown()
@@ -631,6 +753,12 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         if pipelineState == .closed && peerConnection == nil && rtcFactory == nil {
             return
         }
+        NSLog(
+            "[WebRTCManager] teardownImpl start pipelineState=%@ hasPC=%@ hasFactory=%@",
+            pipelineState.rawValue,
+            peerConnection == nil ? "false" : "true",
+            rtcFactory == nil ? "false" : "true"
+        )
         cancelReconnectTimeout()
         transition(to: .closing)
         deferredRemoteSignaling.removeAll()
@@ -697,9 +825,17 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
 
     // MARK: RTCPeerConnectionDelegate
 
-    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {
+        NSLog("[WebRTCManager] signalingState changed -> %@", String(describing: stateChanged))
+    }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {
+        NSLog(
+            "[WebRTCManager] didAdd stream id=%@ audioTracks=%d videoTracks=%d",
+            stream.streamId,
+            stream.audioTracks.count,
+            stream.videoTracks.count
+        )
         if stream.audioTracks.first != nil {
             remoteAudioReceivePath?.attachFirstRemoteAudio(from: stream)
             delegate?.webRTCManager(self, didAttachRemoteAudio: true)
@@ -707,6 +843,12 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
     }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {
+        NSLog(
+            "[WebRTCManager] didRemove stream id=%@ audioTracks=%d videoTracks=%d",
+            stream.streamId,
+            stream.audioTracks.count,
+            stream.videoTracks.count
+        )
         if stream.audioTracks.first != nil {
             remoteAudioReceivePath?.teardown()
             delegate?.webRTCManager(self, didAttachRemoteAudio: false)
@@ -717,6 +859,12 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         guard peerConnection === self.peerConnection else {
             return
         }
+        NSLog(
+            "[WebRTCManager] iceConnectionState changed -> %@ (pendingRemoteIce=%d deferred=%d)",
+            String(describing: newState),
+            pendingRemoteIceUntilDescription.count,
+            deferredRemoteSignaling.count
+        )
         guard let mappedState = mappedPipelineState(from: newState) else {
             return
         }
@@ -733,7 +881,9 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         transition(to: mappedState)
     }
 
-    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {
+        NSLog("[WebRTCManager] iceGatheringState changed -> %@", String(describing: newState))
+    }
 
     public func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
         let initValue = WebRTCIceCandidateInit(
@@ -741,14 +891,34 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             sdpMid: candidate.sdpMid,
             sdpMLineIndex: candidate.sdpMLineIndex
         )
+        localIceGeneratedCount += 1
+        if localIceGeneratedCount <= 10 || localIceGeneratedCount % 50 == 0 {
+            NSLog(
+                "[WebRTCManager] generated local ICE #%d mid=%@ mLine=%d candLen=%d",
+                localIceGeneratedCount,
+                candidate.sdpMid ?? "nil",
+                candidate.sdpMLineIndex,
+                candidate.sdp.count
+            )
+        }
         delegate?.webRTCManager(self, didGenerateIceCandidate: initValue)
     }
 
-    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {
+        NSLog("[WebRTCManager] didRemove remote candidates count=%d", candidates.count)
+    }
 
-    public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
+        NSLog(
+            "[WebRTCManager] didOpen dataChannel label=%@ id=%@",
+            dataChannel.label,
+            String(describing: dataChannel.channelId)
+        )
+    }
 
-    public func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
+    public func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {
+        NSLog("[WebRTCManager] peerConnectionShouldNegotiate fired")
+    }
 }
 
 private enum WebRTCManagerImplError: LocalizedError {

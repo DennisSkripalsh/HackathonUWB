@@ -52,13 +52,19 @@ const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "3
 // Audio file to stream (pass as CLI arg or default)
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
 
-// Opus codec settings
+// Opus codec settings.
+// IMPORTANT: input WAV file MUST be 48kHz mono Int16 PCM. Opus only
+// supports 8/12/16/24/48 kHz — 44.1k will produce silence on the
+// receiver. Convert with:
+//   ffmpeg -i your.wav -ar 48000 -ac 1 -c:a pcm_s16le your_48k_mono.wav
+// CHANNELS must match WebRTC's default Opus negotiation, which is mono.
+// Sending stereo when the receiver expects mono = decoder silence.
 const OPUS_PAYLOAD_TYPE = 111;
 const OPUS_SSRC = 42;
 const SAMPLE_RATE = 48000;
-const CHANNELS = 2;
+const CHANNELS = 1; // MONO — matches WebRTC default Opus negotiation
 const FRAME_DURATION_MS = 20;
-const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000;
+const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000; // 960
 
 // --- Load audio file and convert to 48kHz stereo s16le PCM via ffmpeg ---
 function loadAndResampleAudio(filePath) {
@@ -69,6 +75,21 @@ function loadAndResampleAudio(filePath) {
   );
   console.log(`PCM data: ${pcmData.length} bytes (${(pcmData.length / (SAMPLE_RATE * CHANNELS * 2)).toFixed(1)}s)`);
   return pcmData;
+}
+
+function pcmFrameRmsDb(frame) {
+  if (!frame || frame.length < 2) return -120;
+  let sumSquares = 0;
+  let sampleCount = 0;
+  for (let i = 0; i + 1 < frame.length; i += 2) {
+    const sample = frame.readInt16LE(i) / 32768;
+    sumSquares += sample * sample;
+    sampleCount++;
+  }
+  if (!sampleCount) return -120;
+  const meanSquare = sumSquares / sampleCount;
+  if (meanSquare <= 0) return -120;
+  return 10 * Math.log10(meanSquare);
 }
 
 // --- Main ---
@@ -124,12 +145,14 @@ async function main() {
   track.onOpen(() => {
     console.log("Track opened - streaming Opus-encoded audio...");
     const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS; // 16-bit samples
+    console.log(`[bot][audio] frameBytes=${bytesPerFrame} samplesPerFrame=${SAMPLES_PER_FRAME} sampleRate=${SAMPLE_RATE} channels=${CHANNELS}`);
     let offset = 0;
     let frameCount = 0;
+    let sentBytes = 0;
 
     streamingInterval = setInterval(() => {
       if (offset >= pcmData.length) {
-        console.log(`Audio playback complete. Sent ${frameCount} Opus frames.`);
+        console.log(`Audio playback complete. Sent ${frameCount} Opus frames (${sentBytes} bytes opus payload total).`);
         clearInterval(streamingInterval);
         return;
       }
@@ -145,8 +168,15 @@ async function main() {
 
       try {
         const opusFrame = opusEncoder.encode(frame);
-        track.sendMessageBinary(opusFrame);
+        const sendOk = track.sendMessageBinary(opusFrame);
         frameCount++;
+        sentBytes += opusFrame.length;
+        if (frameCount <= 5 || frameCount % 50 === 0) {
+          const rmsDb = pcmFrameRmsDb(frame).toFixed(1);
+          console.log(
+            `[bot][audio] frame=${frameCount} offset=${offset}/${pcmData.length} pcmBytes=${frame.length} opusBytes=${opusFrame.length} rms=${rmsDb}dBFS sendOk=${sendOk}`,
+          );
+        }
       } catch (err) {
         console.error("Encode/send error:", err.message);
         clearInterval(streamingInterval);

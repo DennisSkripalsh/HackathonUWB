@@ -24,8 +24,10 @@
 
 const fs = require("fs");
 const path = require("path");
+const { execSync } = require("child_process");
 const nodeDataChannel = require("node-datachannel");
 const { createClient } = require("@supabase/supabase-js");
+const { OpusEncoder } = require("@discordjs/opus");
 
 // --- Env loading (same pattern as bot-caller.js) ---
 function loadEnvLocal() {
@@ -60,42 +62,33 @@ const SUPABASE_ANON_KEY =
 const SIGNALING_EVENT = "signaling";
 const BOT_PEER_ID = "bot";
 
-// Audio file the bot plays to anyone who calls it. parseWav only
-// handles WAV — to use one of the scam_*.mp3 files, convert it first:
-//   ffmpeg -i bot/audio/scam_1.mp3 -ar 48000 -ac 2 bot/audio/scam_1.wav
+// Audio file the bot plays to anyone who calls it. Uses ffmpeg to
+// resample any input format (WAV/MP3/etc.) to 48kHz mono Int16 PCM.
+// Requires ffmpeg in PATH.
 const audioFile =
-  process.argv[2] || path.join(__dirname, "audio", "check.wav");
+  process.argv[2] || path.join(__dirname, "audio", "scam_1.mp3");
 
-// --- Opus / RTP packing constants (must match the phone's expectation) ---
+// --- Opus / RTP packing constants ---
+// CHANNELS=1 to match WebRTC's default Opus negotiation (mono). Sending
+// stereo when the receiver expects mono = decoder produces silence.
+// Opus only supports 8/12/16/24/48k sample rates — must resample.
 const OPUS_PAYLOAD_TYPE = 111;
 const OPUS_SSRC = 42;
 const SAMPLE_RATE = 48000;
-const CHANNELS = 2;
+const CHANNELS = 1;
 const FRAME_DURATION_MS = 20;
-const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000;
+const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000; // 960
 
-// --- WAV / MP3 loader. WAV gives us raw PCM directly. MP3 would need
-// decoding — for now we expect WAV. ---
-function parseWav(filePath) {
-  const buffer = fs.readFileSync(filePath);
-  let offset = 12;
-  while (offset < buffer.length - 8) {
-    const chunkId = buffer.toString("ascii", offset, offset + 4);
-    const chunkSize = buffer.readUInt32LE(offset + 4);
-    if (chunkId === "fmt ") {
-      const numChannels = buffer.readUInt16LE(offset + 10);
-      const sampleRate = buffer.readUInt32LE(offset + 12);
-      const bitsPerSample = buffer.readUInt16LE(offset + 22);
-      console.log(
-        `[bot] WAV: ${sampleRate}Hz, ${numChannels}ch, ${bitsPerSample}bit`,
-      );
-    }
-    if (chunkId === "data") {
-      return buffer.slice(offset + 8, offset + 8 + chunkSize);
-    }
-    offset += 8 + chunkSize;
-  }
-  throw new Error("Could not find data chunk in WAV file");
+// --- Audio loader: ffmpeg → 48kHz mono Int16 PCM (any input format). ---
+function loadAndResampleAudio(filePath) {
+  console.log(`[bot] resampling ${filePath} -> 48kHz mono Int16 PCM via ffmpeg`);
+  const pcmData = execSync(
+    `ffmpeg -i "${filePath}" -f s16le -acodec pcm_s16le -ar ${SAMPLE_RATE} -ac ${CHANNELS} -`,
+    { maxBuffer: 100 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  const seconds = pcmData.length / (SAMPLE_RATE * CHANNELS * 2);
+  console.log(`[bot] PCM data: ${pcmData.length} bytes (${seconds.toFixed(1)}s)`);
+  return pcmData;
 }
 
 // --- One call lifecycle, isolated so we can handle many sequentially ---
@@ -123,24 +116,38 @@ async function handleIncomingCall(supabase, invite, pcmData) {
   const packetizer = new nodeDataChannel.RtpPacketizer(rtpConfig);
   track.setMediaHandler(packetizer);
 
+  // Opus encoder — must match the bot-caller settings or iOS will hear silence.
+  const opusEncoder = new OpusEncoder(SAMPLE_RATE, CHANNELS);
+  opusEncoder.setBitrate(64000);
+
   let streamingInterval = null;
 
   track.onOpen(() => {
-    console.log(`[bot] track open — streaming ${pcmData.length} bytes`);
-    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS;
+    console.log(`[bot] track open — streaming ${pcmData.length} bytes as Opus`);
+    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS; // 960 * 2 * 1 = 1920
     let offset = 0;
+    let frameCount = 0;
     streamingInterval = setInterval(() => {
       if (offset >= pcmData.length) {
-        console.log("[bot] audio playback complete");
+        console.log(`[bot] audio playback complete — ${frameCount} Opus frames sent`);
         clearInterval(streamingInterval);
         streamingInterval = null;
         return;
       }
       const end = Math.min(offset + bytesPerFrame, pcmData.length);
+      let frame = pcmData.slice(offset, end);
+      // Pad partial last frame so the encoder always sees a full 20ms.
+      if (frame.length < bytesPerFrame) {
+        const padded = Buffer.alloc(bytesPerFrame);
+        frame.copy(padded);
+        frame = padded;
+      }
       try {
-        track.sendMessageBinary(pcmData.slice(offset, end));
+        const opusFrame = opusEncoder.encode(frame);
+        track.sendMessageBinary(opusFrame);
+        frameCount++;
       } catch (err) {
-        console.error("[bot] send error:", err.message);
+        console.error("[bot] encode/send error:", err.message);
         clearInterval(streamingInterval);
         streamingInterval = null;
       }
@@ -271,8 +278,7 @@ async function main() {
     process.exit(1);
   }
   console.log(`[bot] loading audio from ${audioFile}`);
-  const pcmData = parseWav(audioFile);
-  console.log(`[bot] PCM data: ${pcmData.length} bytes`);
+  const pcmData = loadAndResampleAudio(audioFile);
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: {

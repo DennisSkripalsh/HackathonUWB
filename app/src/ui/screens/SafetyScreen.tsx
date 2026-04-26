@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassCard } from '../../components/glass';
+import { AlgorithmGallery } from '../../components/AlgorithmGallery';
 import { palette, radii, spacing, typography } from '../../theme';
 
 if (
@@ -173,6 +174,21 @@ export function SafetyScreen() {
               delay={idx * 80}
             />
           ))}
+
+          {/* Algorithm performance charts (Kenji's reliability evals).
+              Sits at the bottom of the Safety tab so the demo can
+              flip down to it for the "here's why these warnings are
+              trustworthy" beat. Tap any thumbnail to expand fullscreen. */}
+          <View style={styles.galleryWrap}>
+            <Text style={styles.galleryEyebrow}>Why we trust these warnings</Text>
+            <Text style={styles.galleryTitle}>Detection performance</Text>
+            <Text style={styles.gallerySummary}>
+              Held-out evaluation results for the on-device classifiers
+              that score each call. Tap any chart to enlarge.
+            </Text>
+            <View style={styles.gallerySpacer} />
+            <AlgorithmGallery />
+          </View>
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -316,6 +332,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingBottom: 200,
     gap: spacing.lg,
+  },
+  galleryWrap: {
+    marginTop: spacing.xl,
+    paddingTop: spacing.xl,
+    borderTopWidth: 1,
+    borderTopColor: palette.hairline,
+  },
+  galleryEyebrow: {
+    ...typography.micro,
+    color: palette.text[2],
+    textTransform: 'uppercase',
+    letterSpacing: 1.4,
+    marginBottom: spacing.xxs,
+  },
+  galleryTitle: {
+    ...typography.title,
+    color: palette.text[0],
+  },
+  gallerySummary: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginTop: spacing.xs,
+  },
+  gallerySpacer: {
+    height: spacing.lg,
   },
   cardHead: {
     flexDirection: 'row',
