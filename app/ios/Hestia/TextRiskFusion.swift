@@ -28,15 +28,15 @@ public final class TextRiskFusion {
     private let queue = DispatchQueue(label: "com.hackathon.text-risk.fusion")
 
     private struct Config {
-        let minTokens = 10
-        let minAsrConfidence = 0.60
-        let minModelConfidence = 0.40
-        let mediumAsrConfidence = 0.75
-        let repeatedSuspiciousWindowsRequired = 2
+        let minTokens = 4
+        let minAsrConfidence = 0.30
+        let minModelConfidence = 0.25
+        let mediumAsrConfidence = 0.60
+        let repeatedSuspiciousWindowsRequired = 1
         let maxDeltaPerWindow = 6
         let minRiskEvidenceProbability = TextPipelineRuntimeConfig.minRiskEvidenceProbability
         let highRiskEvidenceProbability = TextPipelineRuntimeConfig.highRiskEvidenceProbability
-        let corroborationModelFloor = 0.65
+        let corroborationModelFloor = 0.55
     }
 
     private let config = Config()

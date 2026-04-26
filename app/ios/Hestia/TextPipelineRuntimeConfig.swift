@@ -27,6 +27,6 @@ public enum TextPipelineRuntimeConfig {
     public static let analyzerOverloadDropCount: Int = 12
     public static let debugScoreSnapshotsEnabled: Bool = true
     public static let debugScoreSnapshotEveryNEmits: Int = 4
-    public static let minRiskEvidenceProbability: Double = 0.70
-    public static let highRiskEvidenceProbability: Double = 0.85
+    public static let minRiskEvidenceProbability: Double = 0.45
+    public static let highRiskEvidenceProbability: Double = 0.65
 }
