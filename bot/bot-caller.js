@@ -71,6 +71,21 @@ function loadAndResampleAudio(filePath) {
   return pcmData;
 }
 
+function pcmFrameRmsDb(frame) {
+  if (!frame || frame.length < 2) return -120;
+  let sumSquares = 0;
+  let sampleCount = 0;
+  for (let i = 0; i + 1 < frame.length; i += 2) {
+    const sample = frame.readInt16LE(i) / 32768;
+    sumSquares += sample * sample;
+    sampleCount++;
+  }
+  if (!sampleCount) return -120;
+  const meanSquare = sumSquares / sampleCount;
+  if (meanSquare <= 0) return -120;
+  return 10 * Math.log10(meanSquare);
+}
+
 // --- Main ---
 async function main() {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
@@ -124,12 +139,14 @@ async function main() {
   track.onOpen(() => {
     console.log("Track opened - streaming Opus-encoded audio...");
     const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS; // 16-bit samples
+    console.log(`[bot][audio] frameBytes=${bytesPerFrame} samplesPerFrame=${SAMPLES_PER_FRAME} sampleRate=${SAMPLE_RATE} channels=${CHANNELS}`);
     let offset = 0;
     let frameCount = 0;
+    let sentBytes = 0;
 
     streamingInterval = setInterval(() => {
       if (offset >= pcmData.length) {
-        console.log(`Audio playback complete. Sent ${frameCount} Opus frames.`);
+        console.log(`Audio playback complete. Sent ${frameCount} Opus frames (${sentBytes} bytes opus payload total).`);
         clearInterval(streamingInterval);
         return;
       }
@@ -145,8 +162,15 @@ async function main() {
 
       try {
         const opusFrame = opusEncoder.encode(frame);
-        track.sendMessageBinary(opusFrame);
+        const sendOk = track.sendMessageBinary(opusFrame);
         frameCount++;
+        sentBytes += opusFrame.length;
+        if (frameCount <= 5 || frameCount % 50 === 0) {
+          const rmsDb = pcmFrameRmsDb(frame).toFixed(1);
+          console.log(
+            `[bot][audio] frame=${frameCount} offset=${offset}/${pcmData.length} pcmBytes=${frame.length} opusBytes=${opusFrame.length} rms=${rmsDb}dBFS sendOk=${sendOk}`,
+          );
+        }
       } catch (err) {
         console.error("Encode/send error:", err.message);
         clearInterval(streamingInterval);
