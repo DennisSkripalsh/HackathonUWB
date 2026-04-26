@@ -161,6 +161,15 @@ public final class AudioAnalyzer {
     private var detectorBufferSampleRate: Int = 0
     private var detectorInFlight = false
 
+    // Layer 2 — on-device DSP fingerprint detector (mmm-derived). Reads the
+    // same PCM window Layer 3 does, runs three statistical/spectral checks,
+    // and posts deltas to .audioSpectral / .audioProsody / .audioSilenceBreath.
+    private let layer2 = Layer2AudioAnalyzer()
+    private var layer2InFlight = false
+    private static let layer2EntropyMaxDelta = 5
+    private static let layer2AmplitudeMaxDelta = 5
+    private static let layer2SpectralMaxDelta = 6
+
     private init() {
         self.scoreEngine = ScoreEngine(
             threshold: config.scoreThreshold,
@@ -201,6 +210,7 @@ public final class AudioAnalyzer {
             self.detectorBuffer.removeAll(keepingCapacity: false)
             self.detectorBufferSampleRate = 0
             self.detectorInFlight = false
+            self.layer2InFlight = false
             self.detector.reset()
             self.emitUpdate(didTriggerAlertNow: false)
         }
@@ -230,6 +240,8 @@ public final class AudioAnalyzer {
                 self.lastAwardedTextDelta = 0
                 self.emitCount = 0
                 self.detectorBuffer.removeAll(keepingCapacity: false)
+                self.detectorInFlight = false
+                self.layer2InFlight = false
             }
             self.emitUpdate(didTriggerAlertNow: false)
         }
@@ -595,6 +607,20 @@ public final class AudioAnalyzer {
             let result = await self.detector.analyze(pcm: pcm, sampleRate: sampleRate)
             self.handleDetectorResult(result, generation: generation)
         }
+
+        // Layer 2 runs in parallel on the same PCM window. Independently
+        // gated by its own in-flight flag so Layer 2 latency never blocks
+        // Layer 3 (and vice versa).
+        if !layer2InFlight {
+            layer2InFlight = true
+            let layer2Pcm = pcm
+            let layer2SampleRate = sampleRate
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self else { return }
+                let result = self.layer2.analyze(pcm: layer2Pcm, sampleRate: layer2SampleRate)
+                self.handleLayer2Result(result, generation: generation)
+            }
+        }
     }
 
     private func handleDetectorResult(_ result: DetectionResult, generation: Int) {
@@ -618,6 +644,76 @@ public final class AudioAnalyzer {
                 alertTriggered: snapshot.alertTriggered,
                 didTriggerAlertNow: snapshot.didCrossThreshold
             )
+        }
+    }
+
+    private func handleLayer2Result(_ result: Layer2Result, generation: Int) {
+        stateQueue.async {
+            self.layer2InFlight = false
+            guard generation == self.generation else { return }
+
+            let entropyDelta = min(
+                Self.layer2EntropyMaxDelta,
+                Int((result.entropyConfidence * Double(Self.layer2EntropyMaxDelta)).rounded())
+            )
+            let amDelta = min(
+                Self.layer2AmplitudeMaxDelta,
+                Int((result.amplitudeModConfidence * Double(Self.layer2AmplitudeMaxDelta)).rounded())
+            )
+            let specDelta = min(
+                Self.layer2SpectralMaxDelta,
+                Int((result.spectralConfidence * Double(Self.layer2SpectralMaxDelta)).rounded())
+            )
+
+            let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
+            var latest: ScoreEngineSnapshot?
+            var triggered = false
+
+            if specDelta > 0 {
+                let snap = self.scoreEngine.ingest(
+                    delta: specDelta,
+                    source: .audioSpectral,
+                    wallClockMs: nowMs
+                )
+                latest = snap
+                triggered = triggered || snap.didCrossThreshold
+            }
+            if amDelta > 0 {
+                let snap = self.scoreEngine.ingest(
+                    delta: amDelta,
+                    source: .audioProsody,
+                    wallClockMs: nowMs
+                )
+                latest = snap
+                triggered = triggered || snap.didCrossThreshold
+            }
+            if entropyDelta > 0 {
+                let snap = self.scoreEngine.ingest(
+                    delta: entropyDelta,
+                    source: .audioSilenceBreath,
+                    wallClockMs: nowMs
+                )
+                latest = snap
+                triggered = triggered || snap.didCrossThreshold
+            }
+
+            print(String(
+                format: "[Layer2] entropy=%.2f am=%.2f spec=%.2f deltas={ent:%d am:%d spec:%d} latency=%dms",
+                result.entropyConfidence,
+                result.amplitudeModConfidence,
+                result.spectralConfidence,
+                entropyDelta, amDelta, specDelta,
+                result.latencyMs
+            ))
+
+            if let snap = latest {
+                self.emitUpdate(
+                    rollingScore: snap.rollingScore,
+                    threshold: snap.threshold,
+                    alertTriggered: snap.alertTriggered,
+                    didTriggerAlertNow: triggered
+                )
+            }
         }
     }
 }
