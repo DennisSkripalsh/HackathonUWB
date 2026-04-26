@@ -22,7 +22,7 @@ public final class PushKitManager: NSObject, PKPushRegistryDelegate {
     public func startIfNeeded() {
         guard !hasStarted else {
             if let token = voipToken {
-                print("[PushKit] VoIP push token (cached): \(token)")
+                NSLog("[PushKit] VoIP push token (cached): %@", token)
             }
             emitCurrentTokenIfKnown()
             return
@@ -39,7 +39,7 @@ public final class PushKitManager: NSObject, PKPushRegistryDelegate {
             if let existing = registry.pushToken(for: .voIP) {
                 let token = existing.map { String(format: "%02x", $0) }.joined()
                 self.voipToken = token
-                print("[PushKit] VoIP push token (existing): \(token)")
+                NSLog("[PushKit] VoIP push token (existing): %@", token)
                 self.emitCurrentTokenIfKnown()
             }
         }
@@ -55,7 +55,7 @@ public final class PushKitManager: NSObject, PKPushRegistryDelegate {
         guard type == .voIP else { return }
         let token = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
         voipToken = token
-        print("[PushKit] VoIP push token: \(token)")
+        NSLog("[PushKit] VoIP push token: %@", token)
         emitCurrentTokenIfKnown()
     }
 

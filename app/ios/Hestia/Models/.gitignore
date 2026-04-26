@@ -3,3 +3,7 @@
 *.bin
 tokenizer.model
 gemma-tokenizer.model
+
+# But do version compiled CoreML model packages — small, reproducible, drop-in.
+!*.mlmodelc/
+!*.mlmodelc/**

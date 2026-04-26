@@ -12,6 +12,7 @@
     "calibrate:evaluate-latest": "node evaluate-calibration.js --latest"
   },
   "dependencies": {
+    "@discordjs/opus": "^0.10.0",
     "@supabase/supabase-js": "^2.49.0",
     "node-datachannel": "^0.32.2"
   }

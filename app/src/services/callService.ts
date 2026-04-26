@@ -195,10 +195,17 @@ function handleNativeWebRtcSignaling(raw: Record<string, unknown>): void {
   if (!isSignalingMessage(raw)) {
     return;
   }
-  if (activeCallId == null || raw.callId !== activeCallId) {
+  const rawCallId = typeof raw.callId === 'string' ? raw.callId.toLowerCase() : '';
+  const activeId = activeCallId?.toLowerCase() ?? '';
+  if (!activeId || rawCallId !== activeId) {
+    console.log('[callService] native WebRTC signaling dropped: callId mismatch', rawCallId, activeId);
     return;
   }
-  void publishSignaling(raw.callId, raw).catch((e) => {
+  // Publish using the activeCallId (lowercase) so it matches the Supabase room name
+  const publishId = activeCallId ?? raw.callId;
+  const payload = { ...raw, callId: publishId };
+  console.log('[callService] publishing native WebRTC signaling:', (raw as any).kind);
+  void publishSignaling(publishId as string, payload as any).catch((e) => {
     console.warn('[callService] publish native WebRTC signaling failed', e);
     recordSignalingIssue(e);
   });
@@ -243,19 +250,28 @@ function handleInboundInvite(invite: CallInvitePayload): void {
 }
 
 async function handleInboundInviteAsync(invite: CallInvitePayload): Promise<void> {
+  console.log('[callService] handleInboundInviteAsync:', invite.callId, 'localPeerId:', localPeerId, 'activeCallId:', activeCallId);
   if (localPeerId == null || invite.receiverId !== localPeerId) {
+    console.log('[callService] inbox invite skipped: localPeerId mismatch or null');
     return;
   }
-  if (activeCallId != null && activeCallId !== invite.callId) {
+  if (activeCallId != null && activeCallId.toLowerCase() !== invite.callId.toLowerCase()) {
+    console.log('[callService] inbox invite skipped: different active call');
     return;
   }
   try {
     setActiveCall(invite.callId);
-    cleanupCallRoomSubscription();
-    callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+    // Only join if not already joined by the push handler
+    if (callRoomUnsub == null) {
+      console.log('[callService] inbox invite: joining call room...');
+      callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+      console.log('[callService] inbox invite: call room joined OK');
+    } else {
+      console.log('[callService] inbox invite: call room already joined');
+    }
     setSignalingIssue(null);
     const alreadyReportedByNative =
-      canonicalSession.callId === invite.callId &&
+      canonicalSession.callId.toLowerCase() === invite.callId.toLowerCase() &&
       canonicalSession.state !== CallState.Idle &&
       canonicalSession.state !== CallState.Ended &&
       canonicalSession.state !== CallState.Failed;
@@ -265,6 +281,8 @@ async function handleInboundInviteAsync(invite: CallInvitePayload): Promise<void
         invite.callerId,
         invite.callerId,
       );
+    } else {
+      console.log('[callService] inbox invite: already reported by native, skipping');
     }
   } catch (e) {
     console.warn('[callService] inbound invite handling failed', e);
@@ -284,16 +302,26 @@ function handleVoipPushInvite(raw: Record<string, unknown>): void {
 async function handleInboundInviteFromPushAsync(
   invite: CallInvitePayload,
 ): Promise<void> {
-  if (localPeerId == null || invite.receiverId !== localPeerId) {
+  // When woken from background by VoIP push, localPeerId may not be set yet.
+  // Accept the invite if receiverId matches OR if localPeerId is still null (not configured yet).
+  if (localPeerId != null && invite.receiverId !== localPeerId) {
+    console.log('[callService] push invite ignored: receiverId mismatch', invite.receiverId, localPeerId);
     return;
   }
-  if (activeCallId != null && activeCallId !== invite.callId) {
+  if (activeCallId != null && activeCallId.toLowerCase() !== invite.callId.toLowerCase()) {
+    console.log('[callService] push invite ignored: different active call');
     return;
   }
   try {
+    console.log('[callService] push invite: joining call room for', invite.callId);
     setActiveCall(invite.callId);
-    cleanupCallRoomSubscription();
-    callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+    // Only join if not already joined by the inbox handler
+    if (callRoomUnsub == null) {
+      callRoomUnsub = await joinCallRoom(invite.callId, onCallRoomMessage);
+      console.log('[callService] push invite: call room joined OK');
+    } else {
+      console.log('[callService] push invite: call room already joined');
+    }
     setSignalingIssue(null);
   } catch (e) {
     console.warn('[callService] push invite room join failed', e);
@@ -403,9 +431,44 @@ export function startCallService(): void {
   }
   started = true;
 
+  let acceptedPublishedForCallId: string | null = null;
+
   nativeUnsubscribe = addCallSessionListener((snapshot) => {
+    console.log('[callService] session update: state=' + snapshot.state + ' callId=' + snapshot.callId);
     replaceSession(snapshot);
     maybeClearSignalingForEndedCall(snapshot);
+
+    // When CallKit answers natively (e.g. from lock screen / VoIP push),
+    // the JS answerCall() is never called. Detect the connected transition
+    // and publish call.accepted so the bot/caller knows we answered.
+    if (
+      snapshot.state === CallState.Connected &&
+      snapshot.callId &&
+      snapshot.callId !== acceptedPublishedForCallId
+    ) {
+      acceptedPublishedForCallId = snapshot.callId;
+      // Use activeCallId (lowercase, from invite) for Supabase room matching,
+      // since CallKit uppercases the UUID but the room was joined with lowercase.
+      const callId = activeCallId ?? snapshot.callId.toLowerCase();
+      const peerId = localPeerId ?? 'device-a';
+
+      (async () => {
+        try {
+          if (activeCallId == null) {
+            setActiveCall(callId);
+          }
+          if (callRoomUnsub == null) {
+            callRoomUnsub = await joinCallRoom(callId, onCallRoomMessage);
+          }
+          await publishCallAccepted(callId, peerId);
+          console.log('[callService] auto-published call.accepted for', callId);
+          setSignalingIssue(null);
+        } catch (e) {
+          console.warn('[callService] auto-publish call.accepted failed', e);
+          recordSignalingIssue(e);
+        }
+      })();
+    }
   });
 
   syncSnapshotFromNative();
@@ -529,15 +592,41 @@ export function startOutgoingCall(
 }
 
 export async function answerCall(): Promise<void> {
-  await nativeAnswerCall();
-  if (activeCallId != null && localPeerId != null) {
+  // If answering a push-originated call, activeCallId may not be set yet.
+  // Pull it from the native canonical session as a fallback.
+  if (activeCallId == null) {
     try {
-      await publishCallAccepted(activeCallId, localPeerId);
+      const snap = await getCallSession();
+      if (snap.callId) {
+        console.log('[callService] answerCall: recovered activeCallId from native:', snap.callId);
+        setActiveCall(snap.callId);
+        if (callRoomUnsub == null) {
+          callRoomUnsub = await joinCallRoom(snap.callId, onCallRoomMessage);
+        }
+      }
+    } catch (e) {
+      console.warn('[callService] answerCall: failed to recover call state', e);
+    }
+  }
+
+  await nativeAnswerCall();
+
+  const callId = activeCallId;
+  const peerId = localPeerId ?? 'device-a';
+  if (callId != null) {
+    try {
+      if (callRoomUnsub == null) {
+        callRoomUnsub = await joinCallRoom(callId, onCallRoomMessage);
+      }
+      await publishCallAccepted(callId, peerId);
+      console.log('[callService] publishCallAccepted OK for', callId);
       setSignalingIssue(null);
     } catch (e) {
       console.warn('[callService] publishCallAccepted failed', e);
       recordSignalingIssue(e);
     }
+  } else {
+    console.warn('[callService] answerCall: no activeCallId, cannot publish accepted');
   }
 }
 
