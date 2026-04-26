@@ -161,14 +161,14 @@ public final class AudioAnalyzer {
     private var detectorBufferSampleRate: Int = 0
     private var detectorInFlight = false
 
-    // Layer 2 — on-device DSP fingerprint detector (mmm-derived). Reads the
-    // same PCM window Layer 3 does, runs three statistical/spectral checks,
-    // and posts deltas to .audioSpectral / .audioProsody / .audioSilenceBreath.
+    // Layer 2 — on-device DSP fingerprint detector (mmm-derived). Runs in
+    // the same per-window Task as Layer 1+3+5; both feed EnsembleFusion
+    // which decides a single ensemble probability per window. Per-source
+    // ingestion (.audioSpectral / .audioProsody / .audioSilenceBreath) was
+    // removed when we moved to the ensemble; the per-tier breakdown is
+    // logged via [Ensemble.trace] for debugging.
     private let layer2 = Layer2AudioAnalyzer()
     private var layer2InFlight = false
-    private static let layer2EntropyMaxDelta = 5
-    private static let layer2AmplitudeMaxDelta = 5
-    private static let layer2SpectralMaxDelta = 6
 
     private init() {
         self.scoreEngine = ScoreEngine(
@@ -597,123 +597,110 @@ public final class AudioAnalyzer {
         let needed = Int(Double(detectorBufferSampleRate) * config.detectorWindowSeconds)
         guard needed > 0, detectorBuffer.count >= needed else { return }
 
+        // Both Layer 1+3+5 (via AudioDetector) and Layer 2 (via Layer2AudioAnalyzer)
+        // run on the same PCM window. We require both flags free so the ensemble
+        // fusion below sees a consistent snapshot of every layer per window.
+        guard !layer2InFlight else { return }
+
         let pcm = Array(detectorBuffer.prefix(needed))
         detectorBuffer.removeFirst(needed)
         let sampleRate = detectorBufferSampleRate
         detectorInFlight = true
+        layer2InFlight = true
 
         Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
-            let result = await self.detector.analyze(pcm: pcm, sampleRate: sampleRate)
-            self.handleDetectorResult(result, generation: generation)
-        }
+            // Layer 1+3+5 is async (network I/O for L1); Layer 2 is sync DSP.
+            // Run Layer 2 while Layer 1/3/5 is in flight, then await.
+            async let detectorTask = self.detector.analyze(pcm: pcm, sampleRate: sampleRate)
+            let layer2 = self.layer2.analyze(pcm: pcm, sampleRate: sampleRate)
+            let detResult = await detectorTask
 
-        // Layer 2 runs in parallel on the same PCM window. Independently
-        // gated by its own in-flight flag so Layer 2 latency never blocks
-        // Layer 3 (and vice versa).
-        if !layer2InFlight {
-            layer2InFlight = true
-            let layer2Pcm = pcm
-            let layer2SampleRate = sampleRate
-            Task.detached(priority: .utility) { [weak self] in
-                guard let self else { return }
-                let result = self.layer2.analyze(pcm: layer2Pcm, sampleRate: layer2SampleRate)
-                self.handleLayer2Result(result, generation: generation)
-            }
+            let l2Aggregated = EnsembleFusion.aggregateLayer2(
+                entropy: layer2.entropyConfidence,
+                amplitudeMod: layer2.amplitudeModConfidence,
+                spectral: layer2.spectralConfidence
+            )
+            let ensemble = EnsembleFusion.combine(
+                l1: detResult.layer1,
+                l2: l2Aggregated,
+                l3: detResult.layer3,
+                l4: nil, // Phase 2 — AASIST-L slot, currently disabled
+                l5: detResult.layer5
+            )
+            self.handleEnsembleResult(
+                ensemble: ensemble,
+                detectorReasons: detResult.reasons,
+                detectorLatencyMs: detResult.latencyMs,
+                layer2Detail: layer2,
+                generation: generation
+            )
         }
     }
 
-    private func handleDetectorResult(_ result: DetectionResult, generation: Int) {
+    /// Single sink for the 5-layer ensemble. Both AudioDetector (L1+L3+L5)
+    /// and Layer2AudioAnalyzer (L2) have already produced their per-window
+    /// outputs; this function records score deltas under `.ensembleAI` and
+    /// logs full per-tier attribution for debugging.
+    private func handleEnsembleResult(
+        ensemble: EnsembleResult,
+        detectorReasons: [String],
+        detectorLatencyMs: Int,
+        layer2Detail: Layer2Result,
+        generation: Int
+    ) {
         stateQueue.async {
             self.detectorInFlight = false
+            self.layer2InFlight = false
             guard generation == self.generation else { return }
 
-            let scaled = (result.riskScore * self.config.detectorScoreScale).rounded()
+            // Per-window debug log: per-layer probabilities + cascade trace.
+            print(String(
+                format: "[Ensemble] L1=%@ L2=%.2f L3=%@ L4=n/a L5=%@ → %.2f (%@) | detector=%dms layer2=%dms",
+                Self.fmtOpt(ensemble.perLayer.layer1),
+                ensemble.perLayer.layer2 ?? 0,
+                Self.fmtOpt(ensemble.perLayer.layer3),
+                Self.fmtOpt(ensemble.perLayer.layer5),
+                ensemble.probability,
+                ensemble.level.rawValue,
+                detectorLatencyMs,
+                layer2Detail.latencyMs
+            ))
+            for line in ensemble.attribution {
+                print("[Ensemble.trace] \(line)")
+            }
+            for reason in detectorReasons {
+                print("[Ensemble.layer] \(reason)")
+            }
+            print(String(
+                format: "[Layer2.detail] entropy=%.2f am=%.2f spec=%.2f → l2_aggregated=%.2f",
+                layer2Detail.entropyConfidence,
+                layer2Detail.amplitudeModConfidence,
+                layer2Detail.spectralConfidence,
+                ensemble.perLayer.layer2 ?? 0
+            ))
+
+            let scaled = (ensemble.probability * self.config.detectorScoreScale).rounded()
             let delta = max(0, Int(scaled))
             guard delta > 0 else { return }
 
             let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
-            let snapshot = self.scoreEngine.ingest(
+            let snap = self.scoreEngine.ingest(
                 delta: delta,
-                source: .voiceClassifier,
+                source: .ensembleAI,
                 wallClockMs: nowMs
             )
             self.emitUpdate(
-                rollingScore: snapshot.rollingScore,
-                threshold: snapshot.threshold,
-                alertTriggered: snapshot.alertTriggered,
-                didTriggerAlertNow: snapshot.didCrossThreshold
+                rollingScore: snap.rollingScore,
+                threshold: snap.threshold,
+                alertTriggered: snap.alertTriggered,
+                didTriggerAlertNow: snap.didCrossThreshold
             )
         }
     }
 
-    private func handleLayer2Result(_ result: Layer2Result, generation: Int) {
-        stateQueue.async {
-            self.layer2InFlight = false
-            guard generation == self.generation else { return }
-
-            let entropyDelta = min(
-                Self.layer2EntropyMaxDelta,
-                Int((result.entropyConfidence * Double(Self.layer2EntropyMaxDelta)).rounded())
-            )
-            let amDelta = min(
-                Self.layer2AmplitudeMaxDelta,
-                Int((result.amplitudeModConfidence * Double(Self.layer2AmplitudeMaxDelta)).rounded())
-            )
-            let specDelta = min(
-                Self.layer2SpectralMaxDelta,
-                Int((result.spectralConfidence * Double(Self.layer2SpectralMaxDelta)).rounded())
-            )
-
-            let nowMs = UInt64(Date().timeIntervalSince1970 * 1000)
-            var latest: ScoreEngineSnapshot?
-            var triggered = false
-
-            if specDelta > 0 {
-                let snap = self.scoreEngine.ingest(
-                    delta: specDelta,
-                    source: .audioSpectral,
-                    wallClockMs: nowMs
-                )
-                latest = snap
-                triggered = triggered || snap.didCrossThreshold
-            }
-            if amDelta > 0 {
-                let snap = self.scoreEngine.ingest(
-                    delta: amDelta,
-                    source: .audioProsody,
-                    wallClockMs: nowMs
-                )
-                latest = snap
-                triggered = triggered || snap.didCrossThreshold
-            }
-            if entropyDelta > 0 {
-                let snap = self.scoreEngine.ingest(
-                    delta: entropyDelta,
-                    source: .audioSilenceBreath,
-                    wallClockMs: nowMs
-                )
-                latest = snap
-                triggered = triggered || snap.didCrossThreshold
-            }
-
-            print(String(
-                format: "[Layer2] entropy=%.2f am=%.2f spec=%.2f deltas={ent:%d am:%d spec:%d} latency=%dms",
-                result.entropyConfidence,
-                result.amplitudeModConfidence,
-                result.spectralConfidence,
-                entropyDelta, amDelta, specDelta,
-                result.latencyMs
-            ))
-
-            if let snap = latest {
-                self.emitUpdate(
-                    rollingScore: snap.rollingScore,
-                    threshold: snap.threshold,
-                    alertTriggered: snap.alertTriggered,
-                    didTriggerAlertNow: triggered
-                )
-            }
-        }
+    private static func fmtOpt(_ x: Double?) -> String {
+        guard let v = x else { return "n/a" }
+        return String(format: "%.2f", v)
     }
 }
