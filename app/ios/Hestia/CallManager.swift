@@ -265,8 +265,16 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     /// Signaling payload forwarded from JS (`forwardSignalingPayloadJson`).
     public func handleForwardedSignalingPayload(_ payload: [String: Any]) {
-        guard let kind = payload["kind"] as? String else { return }
-        guard let callId = payload["callId"] as? String, callId == session.callId else { return }
+        guard let kind = payload["kind"] as? String else {
+            NSLog("[CallManager] forwarded payload missing 'kind'")
+            return
+        }
+        guard let callId = payload["callId"] as? String, callId.lowercased() == session.callId.lowercased() else {
+            let incoming = payload["callId"] as? String ?? "nil"
+            NSLog("[CallManager] forwarded payload callId mismatch: %@ vs session %@", incoming, session.callId)
+            return
+        }
+        NSLog("[CallManager] forwarded signaling: %@ mediaShell=%@ state=%@", kind, mediaShellBoundCallId ?? "nil", session.state.rawValue)
         if kind == "call.accepted" {
             guard session.direction == .outgoing else { return }
             outgoingPeerAccepted = true
@@ -331,6 +339,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
 
     public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         isAudioSessionActive = true
+        WebRTCManager.shared.setAudioEnabled(true)
         configureVoipAudioSession(audioSession)
         applyPreferredOutputRouteIfPossible()
         syncSpeakerStateFromAudioRoute()
@@ -341,9 +350,9 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
         _ = audioSession
         isAudioSessionActive = false
+        WebRTCManager.shared.setAudioEnabled(false)
         updateSpeakerOn(false)
         logRouteDebug("didDeactivate", reason: nil)
-        // WebRTC teardown is driven by CallKit end/fail; `didDeactivate` may follow. No extra work here yet.
     }
 
     // MARK: - WebRTCManagerDelegate
@@ -463,6 +472,7 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     }()
 
     private func activateMediaShellFromCallKitIfReady() {
+        NSLog("[CallManager] activateMediaShell check: state=%@ callId=%@ bound=%@", session.state.rawValue, session.callId, mediaShellBoundCallId ?? "nil")
         guard session.state == .connected else { return }
         let cid = session.callId
         guard !cid.isEmpty else { return }

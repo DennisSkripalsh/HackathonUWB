@@ -267,8 +267,20 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             return
         }
         RTCInitializeSSL()
+        // When using CallKit, WebRTC must not manage the audio session itself.
+        // We set useManualAudio=true and toggle isAudioEnabled when CallKit activates/deactivates.
+        let rtcAudioSession = RTCAudioSession.sharedInstance()
+        rtcAudioSession.useManualAudio = true
+        rtcAudioSession.isAudioEnabled = false
         rtcFactory = RTCPeerConnectionFactory()
         transition(to: .factoryReady)
+    }
+
+    /// Called by CallManager when CallKit activates/deactivates the audio session.
+    public func setAudioEnabled(_ enabled: Bool) {
+        let rtcAudioSession = RTCAudioSession.sharedInstance()
+        rtcAudioSession.isAudioEnabled = enabled
+        NSLog("[WebRTCManager] RTCAudioSession.isAudioEnabled = %@", enabled ? "true" : "false")
     }
 
     fileprivate func createPeerConnectionAndLocalAudioImpl() {
@@ -475,28 +487,38 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
             enqueueOrApplyRemoteIce(parsed)
             done()
         case "sdp.offer":
+            NSLog("[WebRTCManager] sdp.offer received, role=%@, pc=%@", String(describing: negotiationRole), peerConnection == nil ? "nil" : "exists")
             guard negotiationRole == .answerer else {
+                NSLog("[WebRTCManager] sdp.offer ignored: not answerer")
                 done()
                 return
             }
             guard let sdpText = payload["sdp"] as? String, let typeStr = payload["type"] as? String else {
+                NSLog("[WebRTCManager] sdp.offer missing sdp/type fields")
                 done()
                 return
             }
             let remote = WebRTCSessionDescriptionInit(type: typeStr, sdp: sdpText)
             setRemoteDescriptionImpl(remote) { [weak self] err in
                 guard let self, err == nil else {
+                    NSLog("[WebRTCManager] setRemoteDescription failed: %@", err?.localizedDescription ?? "unknown")
                     done()
                     return
                 }
+                NSLog("[WebRTCManager] setRemoteDescription OK, creating answer...")
                 self.createAnswerImpl { answer, ansErr in
                     guard let answer, ansErr == nil else {
+                        NSLog("[WebRTCManager] createAnswer failed: %@", ansErr?.localizedDescription ?? "unknown")
                         done()
                         return
                     }
+                    NSLog("[WebRTCManager] answer created, setting local description...")
                     self.setLocalDescriptionImpl(answer) { locErr in
                         if locErr == nil {
+                            NSLog("[WebRTCManager] local description set, emitting answer")
                             self.delegate?.webRTCManager(self, didProduceLocalSessionDescription: answer)
+                        } else {
+                            NSLog("[WebRTCManager] setLocalDescription failed: %@", locErr?.localizedDescription ?? "unknown")
                         }
                         done()
                     }
@@ -634,23 +656,23 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
 
     // MARK: RTCPeerConnectionDelegate
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {
         if stream.audioTracks.first != nil {
             remoteAudioReceivePath?.attachFirstRemoteAudio(from: stream)
             delegate?.webRTCManager(self, didAttachRemoteAudio: true)
         }
     }
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {
         if stream.audioTracks.first != nil {
             remoteAudioReceivePath?.teardown()
             delegate?.webRTCManager(self, didAttachRemoteAudio: false)
         }
     }
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         guard peerConnection === self.peerConnection else {
             return
         }
@@ -670,9 +692,9 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         transition(to: mappedState)
     }
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
         let initValue = WebRTCIceCandidateInit(
             candidate: candidate.sdp,
             sdpMid: candidate.sdpMid,
@@ -681,11 +703,11 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         delegate?.webRTCManager(self, didGenerateIceCandidate: initValue)
     }
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
 
-    func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+    public func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
 
-    func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
+    public func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
 }
 
 private enum WebRTCManagerImplError: LocalizedError {

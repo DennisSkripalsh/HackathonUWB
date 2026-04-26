@@ -1,8 +1,10 @@
 const fs = require("fs");
 const path = require("path");
+const { execSync } = require("child_process");
 const nodeDataChannel = require("node-datachannel");
 const { createClient } = require("@supabase/supabase-js");
 const crypto = require("crypto");
+const { OpusEncoder } = require("@discordjs/opus");
 const { sendVoipPush } = require("./send-voip-push");
 
 function loadEnvLocal() {
@@ -45,7 +47,7 @@ const RECEIVER_PEER_ID = process.argv[3] || "device-a";
 
 // VoIP push token for the target device (printed by the app on startup, see Xcode console)
 // Set via CLI arg 4, env var, or hardcode here after first run.
-const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "";
+const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "3d74da9a853438d0cf60d72b113bddc8b7d64645f8c39388bddb82b95d5ad896";
 
 // Audio file to stream (pass as CLI arg or default)
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
@@ -58,26 +60,15 @@ const CHANNELS = 2;
 const FRAME_DURATION_MS = 20;
 const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000;
 
-// --- WAV Parser ---
-function parseWav(filePath) {
-  const buffer = fs.readFileSync(filePath);
-  let offset = 12;
-  while (offset < buffer.length - 8) {
-    const chunkId = buffer.toString("ascii", offset, offset + 4);
-    const chunkSize = buffer.readUInt32LE(offset + 4);
-    if (chunkId === "fmt ") {
-      const numChannels = buffer.readUInt16LE(offset + 10);
-      const sampleRate = buffer.readUInt32LE(offset + 12);
-      const bitsPerSample = buffer.readUInt16LE(offset + 22);
-      const audioFormat = buffer.readUInt16LE(offset + 8);
-      console.log(`WAV: ${sampleRate}Hz, ${numChannels}ch, ${bitsPerSample}bit, format=${audioFormat}`);
-    }
-    if (chunkId === "data") {
-      return buffer.slice(offset + 8, offset + 8 + chunkSize);
-    }
-    offset += 8 + chunkSize;
-  }
-  throw new Error("Could not find data chunk in WAV file");
+// --- Load audio file and convert to 48kHz stereo s16le PCM via ffmpeg ---
+function loadAndResampleAudio(filePath) {
+  console.log(`Converting ${filePath} to 48kHz stereo PCM...`);
+  const pcmData = execSync(
+    `ffmpeg -i "${filePath}" -f s16le -acodec pcm_s16le -ar ${SAMPLE_RATE} -ac ${CHANNELS} -`,
+    { maxBuffer: 100 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] }
+  );
+  console.log(`PCM data: ${pcmData.length} bytes (${(pcmData.length / (SAMPLE_RATE * CHANNELS * 2)).toFixed(1)}s)`);
+  return pcmData;
 }
 
 // --- Main ---
@@ -95,8 +86,7 @@ async function main() {
   }
 
   console.log(`Loading audio: ${audioFile}`);
-  const pcmData = parseWav(audioFile);
-  console.log(`PCM data: ${pcmData.length} bytes`);
+  const pcmData = loadAndResampleAudio(audioFile);
   console.log(`Calling peer: ${RECEIVER_PEER_ID}`);
 
   const callId = crypto.randomUUID();
@@ -125,25 +115,40 @@ async function main() {
   const packetizer = new nodeDataChannel.RtpPacketizer(rtpConfig);
   track.setMediaHandler(packetizer);
 
+  // Opus encoder: 48kHz, stereo
+  const opusEncoder = new OpusEncoder(SAMPLE_RATE, CHANNELS);
+  opusEncoder.setBitrate(64000);
+
   let streamingInterval = null;
 
   track.onOpen(() => {
-    console.log("Track opened - streaming audio...");
-    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS;
+    console.log("Track opened - streaming Opus-encoded audio...");
+    const bytesPerFrame = SAMPLES_PER_FRAME * 2 * CHANNELS; // 16-bit samples
     let offset = 0;
+    let frameCount = 0;
 
     streamingInterval = setInterval(() => {
       if (offset >= pcmData.length) {
-        console.log("Audio playback complete.");
+        console.log(`Audio playback complete. Sent ${frameCount} Opus frames.`);
         clearInterval(streamingInterval);
         return;
       }
       const end = Math.min(offset + bytesPerFrame, pcmData.length);
-      const frame = pcmData.slice(offset, end);
+      let frame = pcmData.slice(offset, end);
+
+      // Pad last frame if needed
+      if (frame.length < bytesPerFrame) {
+        const padded = Buffer.alloc(bytesPerFrame);
+        frame.copy(padded);
+        frame = padded;
+      }
+
       try {
-        track.sendMessageBinary(frame);
+        const opusFrame = opusEncoder.encode(frame);
+        track.sendMessageBinary(opusFrame);
+        frameCount++;
       } catch (err) {
-        console.error("Send error:", err.message);
+        console.error("Encode/send error:", err.message);
         clearInterval(streamingInterval);
       }
       offset = end;
@@ -154,13 +159,75 @@ async function main() {
     console.log("Connection state:", state);
   });
 
-  peer.onGatheringStateChange((state) => {
-    console.log("Gathering state:", state);
-  });
-
   const callChannel = supabase.channel(`call:${callId}`, {
     config: { broadcast: { self: false } },
   });
+
+  // Set up ICE candidate forwarding immediately
+  peer.onLocalCandidate((candidate, mid) => {
+    console.log("Sending ICE candidate");
+    const payload = {
+      kind: "ice.candidate",
+      callId,
+      candidate,
+      sdpMid: mid,
+      sdpMLineIndex: 0,
+      usernameFragment: null,
+    };
+    collectedCandidates.push(payload);
+    callChannel.send({
+      type: "broadcast",
+      event: SIGNALING_EVENT,
+      payload,
+    });
+  });
+
+  let cachedOfferSdp = null;
+  function sendOffer() {
+    const desc = peer.localDescription();
+    if (!desc || !desc.sdp) return;
+    cachedOfferSdp = desc.sdp;
+    console.log("Sending SDP offer...");
+    callChannel.send({
+      type: "broadcast",
+      event: SIGNALING_EVENT,
+      payload: {
+        kind: "sdp.offer",
+        callId,
+        type: "offer",
+        sdp: desc.sdp,
+      },
+    });
+  }
+
+  function resendOffer() {
+    if (!cachedOfferSdp) return;
+    console.log("Re-sending SDP offer...");
+    callChannel.send({
+      type: "broadcast",
+      event: SIGNALING_EVENT,
+      payload: {
+        kind: "sdp.offer",
+        callId,
+        type: "offer",
+        sdp: cachedOfferSdp,
+      },
+    });
+    // Also re-send ICE candidates
+    resendIceCandidates();
+  }
+
+  const collectedCandidates = [];
+  function resendIceCandidates() {
+    for (const c of collectedCandidates) {
+      callChannel.send({
+        type: "broadcast",
+        event: SIGNALING_EVENT,
+        payload: c,
+      });
+    }
+    console.log(`Re-sent ${collectedCandidates.length} ICE candidates`);
+  }
 
   callChannel.on("broadcast", { event: SIGNALING_EVENT }, (envelope) => {
     const msg = envelope?.payload || envelope;
@@ -170,41 +237,9 @@ async function main() {
 
     switch (msg.kind) {
       case "call.accepted":
-        console.log(`Call accepted by ${msg.byPeerId} - sending SDP offer...`);
-        peer.onLocalCandidate((candidate, mid) => {
-          console.log("Sending ICE candidate");
-          callChannel.send({
-            type: "broadcast",
-            event: SIGNALING_EVENT,
-            payload: {
-              kind: "ice.candidate",
-              callId,
-              candidate,
-              sdpMid: mid,
-              sdpMLineIndex: 0,
-              usernameFragment: null,
-            },
-          });
-        });
-
-        peer.onGatheringStateChange((state) => {
-          if (state === "complete") {
-            const desc = peer.localDescription();
-            console.log("Sending SDP offer...");
-            callChannel.send({
-              type: "broadcast",
-              event: SIGNALING_EVENT,
-              payload: {
-                kind: "sdp.offer",
-                callId,
-                type: "offer",
-                sdp: desc.sdp,
-              },
-            });
-          }
-        });
-
-        peer.setLocalDescription();
+        console.log(`Call accepted by ${msg.byPeerId}`);
+        // Phone just joined the call room — resend offer + ICE so it receives them
+        resendOffer();
         break;
 
       case "sdp.answer":
@@ -286,6 +321,19 @@ async function main() {
     payload: invite,
   });
   console.log("Invite send result:", sendResult);
+
+  // Start WebRTC offer proactively — don't wait for call.accepted
+  // The phone will process the offer when it joins the call room after answering
+  console.log("Creating SDP offer proactively...");
+  peer.setLocalDescription();
+
+  // Send offer once gathering completes
+  peer.onGatheringStateChange((state) => {
+    console.log("Gathering state:", state);
+    if (state === "complete") {
+      sendOffer();
+    }
+  });
 
   console.log("\nBot caller running. Waiting for phone to answer...");
   console.log("Press Ctrl+C to stop.\n");

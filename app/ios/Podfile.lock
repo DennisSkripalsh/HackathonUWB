@@ -1907,6 +1907,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
+  - WebRTC-SDK (125.6422.09)
   - Yoga (0.0.0)
 
 DEPENDENCIES:
@@ -1987,7 +1988,12 @@ DEPENDENCIES:
   - ReactNativeDependencies (from `../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
   - RNGestureHandler (from `../node_modules/react-native-gesture-handler`)
   - RNScreens (from `../node_modules/react-native-screens`)
+  - WebRTC-SDK (~> 125.6422.07)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
+
+SPEC REPOS:
+  trunk:
+    - WebRTC-SDK
 
 EXTERNAL SOURCES:
   FBLazyVector:
@@ -2223,8 +2229,9 @@ SPEC CHECKSUMS:
   ReactNativeDependencies: 741f3968135ae32d54b0e9142766adba12495f5d
   RNGestureHandler: 187c5c7936abf427bc4d22d6c3b1ac80ad1f63c0
   RNScreens: 01b065ded2dfe7987bcce770ff3a196be417ff41
+  WebRTC-SDK: d75580e98b394310e934d1b404d19fd54db4b9d2
   Yoga: 04bb4bfeb02c0000b940c1e6e89e856cd8de5a71
 
-PODFILE CHECKSUM: 541e33695c79587eda4fbec279782bdf13f559ba
+PODFILE CHECKSUM: 346bda03b7b870248cd9f3592460ed5eb7e4a2e3
 
 COCOAPODS: 1.16.2

@@ -62,12 +62,12 @@ final class WebRTCRemoteAudioReceivePath: NSObject {
         // Remote receive path: RTP → decode → `RTCAudioTrack` → renderer(s).
         // Plan order: receive → **PCM tap / analysis fork** (this renderer) → playout (same or second renderer).
         // TODO(Phase5): Add a dedicated playout renderer if you split “tap only” vs speaker path per pod capabilities.
-        track.addRenderer(playbackAndAnalysisTapSink)
+        track.add(playbackAndAnalysisTapSink)
     }
 
     func teardown() {
         if let track = remoteAudioTrack {
-            track.removeRenderer(playbackAndAnalysisTapSink)
+            track.remove(playbackAndAnalysisTapSink)
         }
         remoteAudioTrack = nil
         playbackAndAnalysisTapSink.detach()
@@ -75,6 +75,7 @@ final class WebRTCRemoteAudioReceivePath: NSObject {
 }
 
 /// Renderer / sink object that owns the **remote PCM → AudioAnalyzer** bridge (Phase 5).
+/// Conforms to `RTCAudioRenderer` from WebRTC-SDK which delivers `AVAudioPCMBuffer` (not CMSampleBuffer).
 @objcMembers
 final class WebRTCRemoteAudioRendererSink: NSObject, RTCAudioRenderer {
 
@@ -105,15 +106,15 @@ final class WebRTCRemoteAudioRendererSink: NSObject, RTCAudioRenderer {
         }
     }
 
-    func renderSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+    /// RTCAudioRenderer protocol method — WebRTC-SDK delivers decoded remote audio as AVAudioPCMBuffer.
+    public func render(pcmBuffer: AVAudioPCMBuffer) {
         processingQueue.async {
-            self.handleRemoteSampleBuffer(sampleBuffer)
+            self.handleRemotePCMBuffer(pcmBuffer)
         }
     }
 
     func detach() {
         processingQueue.async {
-            // Drop partial tail (< 20 ms) so analyzer always sees fixed-size windows.
             self.pendingSamples.removeAll(keepingCapacity: false)
             self.nextChunkTimestampMs = nil
             self.converter = nil
@@ -123,16 +124,13 @@ final class WebRTCRemoteAudioRendererSink: NSObject, RTCAudioRenderer {
 }
 
 private extension WebRTCRemoteAudioRendererSink {
-    func handleRemoteSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard let convertedSamples = convertToMono16kInt16Samples(sampleBuffer) else {
-            return
-        }
-        guard !convertedSamples.isEmpty else {
-            return
-        }
+    func handleRemotePCMBuffer(_ sourceBuffer: AVAudioPCMBuffer) {
+        guard sourceBuffer.frameLength > 0 else { return }
+        guard let convertedSamples = convertToMono16kInt16Samples(sourceBuffer) else { return }
+        guard !convertedSamples.isEmpty else { return }
 
         if nextChunkTimestampMs == nil {
-            nextChunkTimestampMs = sampleBufferTimestampMs(sampleBuffer) ?? nowMs()
+            nextChunkTimestampMs = nowMs()
         }
         pendingSamples.append(contentsOf: convertedSamples)
 
@@ -155,12 +153,7 @@ private extension WebRTCRemoteAudioRendererSink {
         }
     }
 
-    func convertToMono16kInt16Samples(_ sampleBuffer: CMSampleBuffer) -> [Int16]? {
-        guard let sourceBuffer = makePCMBuffer(from: sampleBuffer),
-              sourceBuffer.frameLength > 0 else {
-            return nil
-        }
-
+    func convertToMono16kInt16Samples(_ sourceBuffer: AVAudioPCMBuffer) -> [Int16]? {
         let sourceFormat = sourceBuffer.format
         let signature = formatSignature(sourceFormat)
         if signature != converterInputSignature {
@@ -207,43 +200,6 @@ private extension WebRTCRemoteAudioRendererSink {
                 count: Int(outputBuffer.frameLength)
             )
         )
-    }
-
-    func makePCMBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
-        guard let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let format = AVAudioFormat(cmAudioFormatDescription: formatDescription) else {
-            return nil
-        }
-
-        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
-        if frameCount == 0 {
-            return nil
-        }
-
-        guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
-            return nil
-        }
-
-        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            sampleBuffer,
-            at: 0,
-            frameCount: Int32(frameCount),
-            into: pcmBuffer.mutableAudioBufferList
-        )
-        guard status == noErr else { return nil }
-        pcmBuffer.frameLength = frameCount
-        return pcmBuffer
-    }
-
-    func sampleBufferTimestampMs(_ sampleBuffer: CMSampleBuffer) -> UInt64? {
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        if pts.isValid, !pts.isIndefinite {
-            let seconds = CMTimeGetSeconds(pts)
-            if seconds.isFinite, seconds >= 0 {
-                return UInt64(seconds * 1_000.0)
-            }
-        }
-        return nil
     }
 
     func formatSignature(_ format: AVAudioFormat) -> String {
