@@ -53,16 +53,26 @@ const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "3
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
 
 // Opus codec settings.
-// IMPORTANT: input WAV file MUST be 48kHz mono Int16 PCM. Opus only
+// IMPORTANT: input WAV file MUST be 48kHz STEREO Int16 PCM. Opus only
 // supports 8/12/16/24/48 kHz — 44.1k will produce silence on the
 // receiver. Convert with:
-//   ffmpeg -i your.wav -ar 48000 -ac 1 -c:a pcm_s16le your_48k_mono.wav
-// CHANNELS must match WebRTC's default Opus negotiation, which is mono.
-// Sending stereo when the receiver expects mono = decoder silence.
+//   ffmpeg -i your.wav -ar 48000 -ac 2 -c:a pcm_s16le your_48k_stereo.wav
+// CHANNELS=2 because libdatachannel's audio.addOpusCodec() emits
+// `stereo=1;sprop-stereo=1` in the SDP fmtp; mono PCM with that fmtp
+// makes iOS Opus decoder output digital silence forever (see CHANNELS
+// constant docstring below for the failure mode).
 const OPUS_PAYLOAD_TYPE = 111;
 const OPUS_SSRC = 42;
 const SAMPLE_RATE = 48000;
-const CHANNELS = 1; // MONO — matches WebRTC default Opus negotiation
+// STEREO. libdatachannel's audio.addOpusCodec() unconditionally writes
+// `stereo=1;sprop-stereo=1` into the SDP fmtp line. If we encode mono,
+// iOS WebRTC's Opus decoder is told "stereo input is coming" but receives
+// mono frames — the decoder produces digital silence (every render
+// callback came in at rms=-120 dBFS). The fix is to make the actual
+// Opus payload match the SDP declaration: encode stereo, send stereo.
+// PCM source is converted to interleaved 16-bit stereo by ffmpeg in
+// loadAndResampleAudio.
+const CHANNELS = 2;
 const FRAME_DURATION_MS = 20;
 const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000; // 960
 
