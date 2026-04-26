@@ -323,13 +323,20 @@ export const useCall = create<Store>((set, get) => ({
       const target = sampleScript(elapsedSec);
       get().setScore(target);
       if (elapsedSec > SCRIPT[SCRIPT.length - 1].t + 5) {
+        // Script timeline complete: clear the simulation AND demoActive so
+        // a subsequent real (bot or peer) call can drive the bridge again.
+        // Without resetting demoActive here, useCall stays stuck in demo
+        // mode and callBridge.subscribeToCallSession() ignores all real
+        // session updates → black InCallScreen on next inbound call.
         stopSimulation();
+        set({ demoActive: false });
       }
     }, 250);
   },
 
   stopDemoFlow: () => {
     stopSimulation();
+    set({ demoActive: false });
   },
 
   reset: () => {
