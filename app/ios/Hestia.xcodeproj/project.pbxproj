@@ -41,6 +41,8 @@
 		D0A1B2C3D4E5F60718293A4F /* GemmaRiskParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */; };
 		D0A1B2C3D4E5F60718293A51 /* GemmaRiskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */; };
 		E1A2B3C4D5E6F70819203A41 /* Layer2AudioAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */; };
+		F1A2B3C4D5E6F70819203A41 /* EnsembleFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70819203A42 /* EnsembleFusion.swift */; };
+		F1A2B3C4D5E6F70819203A43 /* AirThroughAIClassifier.mlmodel in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F70819203A44 /* AirThroughAIClassifier.mlmodel */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -84,6 +86,8 @@
 		D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskEngine.swift; path = Hestia/GemmaRiskEngine.swift; sourceTree = "<group>"; };
 		E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Layer2AudioAnalyzer.swift; path = Hestia/Layer2AudioAnalyzer.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		F1A2B3C4D5E6F70819203A42 /* EnsembleFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EnsembleFusion.swift; path = Hestia/EnsembleFusion.swift; sourceTree = "<group>"; };
+		F1A2B3C4D5E6F70819203A44 /* AirThroughAIClassifier.mlmodel */ = {isa = PBXFileReference; lastKnownFileType = file.mlmodel; name = AirThroughAIClassifier.mlmodel; path = Hestia/AirThroughAIClassifier.mlmodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -124,6 +128,8 @@
 				C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */,
 				C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */,
 				E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */,
+				F1A2B3C4D5E6F70819203A42 /* EnsembleFusion.swift */,
+				F1A2B3C4D5E6F70819203A44 /* AirThroughAIClassifier.mlmodel */,
 				C3D4E5F6A7B8C9D0E1F20112 /* TranscriptionBuffer.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F3 /* WebRTCAudioPaths.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F5 /* WebRTCManager.swift */,
@@ -363,6 +369,8 @@
 				C3D4E5F6A7B8C9D0E1F2011B /* TextRiskFusion.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F2011F /* TextPipelineRuntimeConfig.swift in Sources */,
 				E1A2B3C4D5E6F70819203A41 /* Layer2AudioAnalyzer.swift in Sources */,
+				F1A2B3C4D5E6F70819203A41 /* EnsembleFusion.swift in Sources */,
+				F1A2B3C4D5E6F70819203A43 /* AirThroughAIClassifier.mlmodel in Sources */,
 				C3D4E5F6A7B8C9D0E1F20113 /* TranscriptionBuffer.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F2 /* WebRTCAudioPaths.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F4 /* WebRTCManager.swift in Sources */,

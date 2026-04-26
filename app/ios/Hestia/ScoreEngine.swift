@@ -7,6 +7,7 @@ public enum ScoreSource: String, CaseIterable, Sendable {
     case voiceClassifier
     case textAiStyle
     case textFraud
+    case ensembleAI
     case unattributed
 }
 
