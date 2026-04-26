@@ -8,6 +8,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import {
   NavigationContainer,
   NavigationContainerRef,
+  StackActions,
   Theme,
 } from '@react-navigation/native';
 import { useSession } from '../state';
@@ -37,14 +38,28 @@ export function RootNavigator() {
   useEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
+    const route = nav.getCurrentRoute();
+    const cur = route?.name;
+
     if (callState === 'ringing') {
-      nav.navigate('IncomingCall');
+      // Don't push duplicate IncomingCall on top of itself.
+      if (cur !== 'IncomingCall') {
+        nav.navigate('IncomingCall');
+      }
     } else if (callState === 'in_call') {
-      nav.navigate('InCall');
+      // Replace IncomingCall in place — never stack InCall ON TOP of it.
+      // Without replace, hang-up later only pops one modal and we get the
+      // "home reappears under the call" / "call sits behind home" race.
+      if (cur === 'IncomingCall') {
+        nav.dispatch(StackActions.replace('InCall'));
+      } else if (cur !== 'InCall') {
+        nav.navigate('InCall');
+      }
     } else if (callState === 'idle') {
-      const route = nav.getCurrentRoute();
-      if (route?.name === 'IncomingCall' || route?.name === 'InCall') {
-        nav.navigate('Main');
+      // Pop ALL call-lifecycle modals. navigate('Main') leaves the modals
+      // mounted on top, which is what was producing the broken hang-up.
+      if (cur === 'IncomingCall' || cur === 'InCall') {
+        nav.dispatch(StackActions.popToTop());
       }
     }
   }, [callState]);

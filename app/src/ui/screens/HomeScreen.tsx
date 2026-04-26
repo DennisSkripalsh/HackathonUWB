@@ -1,11 +1,9 @@
 /**
- * HomeScreen — protection status + recent flagged preview.
- *
- * Outgoing calls now live on the Scan center button / call sheet — the
- * old inline "Place call" form and floating FAB have been removed. Demo
- * controls live in the Settings tab.
+ * HomeScreen — protection status + recent flagged preview + a visible
+ * Call button that opens the call sheet (handle-based routing for the
+ * 4 teammates). Demo controls still live in the Settings tab.
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -21,10 +19,12 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GlassCard } from '../../components/glass';
 import { Avatar } from '../../components/Avatar';
+import { Icon } from '../../components/Icon';
 import { useArchive, useSession } from '../../state';
-import { palette, radii, spacing, typography } from '../../theme';
+import { elevation, palette, radii, spacing, typography } from '../../theme';
 import type { RootStackParamList } from '../../navigation/types';
 import type { FlaggedCall } from '../../state';
+import { PlaceCallSheet } from './PlaceCallSheet';
 
 type Nav = NativeStackNavigationProp<RootStackParamList>;
 
@@ -33,6 +33,7 @@ export function HomeScreen() {
   const calls = useArchive(s => s.flaggedCalls);
   const flaggedCount = calls.length;
   const navigation = useNavigation<Nav>();
+  const [callSheetOpen, setCallSheetOpen] = useState(false);
 
   // Breathing pulse on the status dot.
   const breath = useRef(new Animated.Value(0)).current;
@@ -125,6 +126,30 @@ export function HomeScreen() {
             </View>
           </GlassCard>
 
+          {/* Visible call button — handle-based routing through Supabase
+              signaling. Tapping opens PlaceCallSheet which resolves the
+              receiver to a teammate handle (alef / dennis / mason / kenji)
+              and routes via callActions.place(). */}
+          <Pressable
+            onPress={() => setCallSheetOpen(true)}
+            style={({ pressed }) => [
+              styles.callBtn,
+              elevation.md,
+              pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] },
+            ]}
+          >
+            <View style={styles.callBtnIcon}>
+              <Icon name="phone" size={20} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.callBtnLabel}>Place a call</Text>
+              <Text style={styles.callBtnHint}>
+                Call a teammate by @handle
+              </Text>
+            </View>
+            <Text style={styles.callBtnChevron}>›</Text>
+          </Pressable>
+
           <Text style={styles.sectionLabel}>Recent flagged</Text>
           {recentCalls.length === 0 ? (
             <GlassCard intensity="soft" padding="lg" radius="lg">
@@ -154,6 +179,11 @@ export function HomeScreen() {
           </Text>
         </ScrollView>
       </SafeAreaView>
+
+      <PlaceCallSheet
+        visible={callSheetOpen}
+        onClose={() => setCallSheetOpen(false)}
+      />
     </View>
   );
 }
@@ -317,6 +347,37 @@ const styles = StyleSheet.create({
   },
   recentList: {
     gap: spacing.sm,
+  },
+  callBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: palette.accent[500],
+  },
+  callBtnIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  callBtnLabel: {
+    ...typography.bodyStrong,
+    color: '#FFFFFF',
+  },
+  callBtnHint: {
+    ...typography.micro,
+    color: 'rgba(255, 255, 255, 0.78)',
+    marginTop: 2,
+  },
+  callBtnChevron: {
+    fontSize: 22,
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
   demoHint: {
     ...typography.micro,

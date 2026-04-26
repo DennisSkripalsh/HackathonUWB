@@ -2,10 +2,11 @@
  * SettingsScreen - Demo controls + text-pipeline debug + sign out.
  */
 import React from 'react';
-import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GlassButton, GlassCard } from '../../components/glass';
 import { textPipelineConfig } from '../../config/textPipeline';
+import { diagnoseDemoAudio } from '../../services/demoAudio';
 import { useCall, useSession } from '../../state';
 import { palette, spacing, typography } from '../../theme';
 
@@ -58,6 +59,18 @@ export function SettingsScreen() {
             <View style={styles.divider} />
 
             <View style={styles.devActions}>
+              <GlassButton
+                label="Test demo audio"
+                variant="glass"
+                size="md"
+                onPress={async () => {
+                  const result = await diagnoseDemoAudio();
+                  Alert.alert(
+                    result.ok ? 'Audio diag: OK' : 'Audio diag: FAILED',
+                    result.message,
+                  );
+                }}
+              />
               <GlassButton
                 label="Simulate incoming call"
                 variant="glass"

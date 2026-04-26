@@ -313,11 +313,15 @@ async function ensureInviteInbox(): Promise<void> {
     console.log(`[callService] joining inbox for peer: ${localPeerId}`);
     inviteInboxUnsub = await joinInviteInbox(localPeerId, handleInboundInvite);
     console.log('[callService] inbox subscribed OK');
-    Alert.alert('Inbox OK', `Subscribed to inbox:${localPeerId}`);
+    // (Debug Alert removed for demo — success path is silent. Re-enable
+    // by uncommenting if you need the toast back.)
+    // Alert.alert('Inbox OK', `Subscribed to inbox:${localPeerId}`);
     setSignalingIssue(null);
   } catch (e) {
     console.warn('[callService] joinInviteInbox failed', e);
-    Alert.alert('Inbox FAILED', String(e));
+    // Failure surfaces via the HomeScreen signaling-issue banner instead
+    // of a blocking Alert — much less alarming during a demo.
+    // Alert.alert('Inbox FAILED', String(e));
     recordSignalingIssue(e);
   }
 }

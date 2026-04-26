@@ -43,8 +43,10 @@ export function InCallScreen() {
   };
 
   const [softDismissed, setSoftDismissed] = useState(false);
+  const [hardAcknowledged, setHardAcknowledged] = useState(false);
   useEffect(() => {
     setSoftDismissed(false);
+    setHardAcknowledged(false);
   }, [callStartedAt]);
 
   const [elapsed, setElapsed] = useState('00:00');
@@ -67,6 +69,15 @@ export function InCallScreen() {
       : warningTier === 'soft'
         ? palette.warn.soft
         : palette.accent[500];
+
+  // Per-algorithm "live signals" — what each detector is producing right
+  // now. Active = the detector has produced something this call. The
+  // numeric value is the headline output Kenji wants visible.
+  const transcriptChars = lastTranscriptSnippet.trim().length;
+  const whisperActive = transcriptChars > 0;
+  const gemmaActive = textRuleHits.length > 0 || textRiskPoints > 0;
+  const aiActive = textAiProb > 0.05;
+  const fraudActive = textFraudProb > 0.05;
 
   const tierLabel =
     warningTier === 'hard'
@@ -124,6 +135,41 @@ export function InCallScreen() {
             <Text style={styles.elapsed}>{elapsed}</Text>
             <Text style={styles.scoreLabel}>- score {score}</Text>
           </View>
+
+          {/* Live algorithm signals — at-a-glance proof each detector is
+              actually producing output. Each pill shows: detector name,
+              its current numeric output, and an active/idle dot. */}
+          <View style={styles.algoStrip}>
+            <AlgoPill
+              name="Whisper"
+              value={
+                whisperActive
+                  ? `${transcriptChars}ch`
+                  : '—'
+              }
+              active={whisperActive}
+            />
+            <AlgoPill
+              name="Gemma"
+              value={
+                gemmaActive
+                  ? `${textRuleHits.length}r`
+                  : '—'
+              }
+              active={gemmaActive}
+            />
+            <AlgoPill
+              name="AI"
+              value={`${aiPct}%`}
+              active={aiActive}
+            />
+            <AlgoPill
+              name="Fraud"
+              value={`${fraudPct}%`}
+              active={fraudActive}
+            />
+          </View>
+
           <View style={styles.textRiskWrap}>
             <Text style={styles.snippetLabel}>Live text risk</Text>
             <Text style={styles.textRiskLine}>{riskSummary}</Text>
@@ -207,10 +253,40 @@ export function InCallScreen() {
       </SafeAreaView>
 
       <HardWarning
-        visible={warningTier === 'hard'}
-        onAcknowledge={() => {}}
+        visible={warningTier === 'hard' && !hardAcknowledged}
+        onAcknowledge={() => setHardAcknowledged(true)}
         onEndCall={end}
       />
+    </View>
+  );
+}
+
+function AlgoPill({
+  name,
+  value,
+  active,
+}: {
+  name: string;
+  value: string;
+  active: boolean;
+}) {
+  return (
+    <View
+      style={[
+        algoStyles.pill,
+        active && algoStyles.pillActive,
+      ]}
+    >
+      <View
+        style={[
+          algoStyles.dot,
+          { backgroundColor: active ? palette.accent[500] : palette.text[3] },
+        ]}
+      />
+      <Text style={algoStyles.name}>{name}</Text>
+      <Text style={[algoStyles.value, active && algoStyles.valueActive]}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -248,14 +324,14 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   header: {
     alignItems: 'center',
-    paddingTop: spacing.xl,
+    paddingTop: spacing.md,
   },
   eyebrow: {
     ...typography.micro,
     color: palette.text[2],
     textTransform: 'uppercase',
     letterSpacing: 1.4,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.sm,
   },
   callerName: {
     ...typography.title,
@@ -270,7 +346,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
+  },
+  algoStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.xs,
   },
   dot: {
     width: 8,
@@ -289,7 +373,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   textRiskWrap: {
-    marginTop: spacing.sm,
+    marginTop: spacing.xs,
     alignItems: 'center',
     gap: 2,
     width: '100%',
@@ -370,18 +454,56 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-around',
-    paddingVertical: spacing.lg,
-    gap: spacing.md,
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
   },
   endBtn: {
     alignSelf: 'center',
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     backgroundColor: palette.warn.hard,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.md,
+  },
+});
+
+const algoStyles = StyleSheet.create({
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.pill,
+    backgroundColor: palette.surface[1],
+    borderWidth: 1,
+    borderColor: palette.hairline,
+  },
+  pillActive: {
+    backgroundColor: palette.accent[50],
+    borderColor: palette.accent[500],
+  },
+  dot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  name: {
+    ...typography.micro,
+    color: palette.text[2],
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  value: {
+    ...typography.micro,
+    color: palette.text[1],
+    fontVariant: ['tabular-nums'],
+    fontWeight: '700',
+  },
+  valueActive: {
+    color: palette.accent[500],
   },
 });
 

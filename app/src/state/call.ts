@@ -13,6 +13,7 @@
  */
 import { create } from 'zustand';
 import { useArchive } from './archive';
+import { startDemoAudio, stopDemoAudio } from '../services/demoAudio';
 
 export type CallState = 'idle' | 'ringing' | 'in_call';
 export type WarningTier = 'none' | 'soft' | 'hard';
@@ -141,19 +142,25 @@ export const useCall = create<Store>((set, get) => ({
 
   answer: () => {
     set({ state: 'in_call', callStartedAt: Date.now() });
-    // If we're in the middle of a scripted demo, restart its clock from now.
+    // If we're in the middle of a scripted demo, restart its clock from now
+    // and kick off the canned scam-call audio so the demo is audible.
     if (simulationStart !== null) {
       simulationStart = Date.now();
+      void startDemoAudio();
     }
   },
 
   decline: () => {
     stopSimulation();
+    stopDemoAudio();
     set({ ...initial });
   },
 
   end: () => {
     const s = get();
+    // Cut audio first so the user hears the hang-up land instantly even
+    // if archive persistence below takes a frame.
+    stopDemoAudio();
     // Persist the call to the archive if it was ever flagged.
     if (s.warningTier !== 'none' && s.caller) {
       const durationSec = s.callStartedAt
@@ -275,6 +282,7 @@ export const useCall = create<Store>((set, get) => ({
 
   reset: () => {
     stopSimulation();
+    stopDemoAudio();
     set({ ...initial });
   },
 }));

@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, paddingHorizontal: spacing.xl },
   top: {
     alignItems: 'center',
-    paddingTop: spacing.xl,
+    paddingTop: spacing.md,
   },
   eyebrow: {
     ...typography.micro,
@@ -167,7 +167,7 @@ const styles = StyleSheet.create({
     height: 160,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
   },
   pulseRing: {
     position: 'absolute',
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    paddingBottom: spacing.xl,
+    paddingBottom: spacing.md,
   },
 });
 

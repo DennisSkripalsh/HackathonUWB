@@ -22,7 +22,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, StackActions } from '@react-navigation/native';
 import { GlassButton, GlassCard } from '../../components/glass';
 import { haptics } from '../../lib';
 import {
@@ -164,7 +164,15 @@ export function ScanScreenStub() {
             <Text style={styles.title}>Scan content</Text>
           </View>
           <Pressable
-            onPress={() => nav.goBack()}
+            onPress={() => {
+              // Bulletproof dismiss: explicit pop falls back to goBack so
+              // the X always works whether we're a modal or a pushed card.
+              if (nav.canGoBack()) {
+                nav.dispatch(StackActions.pop());
+              } else {
+                nav.goBack();
+              }
+            }}
             hitSlop={12}
             style={styles.closeBtn}
           >

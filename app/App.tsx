@@ -12,6 +12,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { RootNavigator } from './src/navigation';
 import { useCallBridge } from './src/state';
+import { HiddenDemoAudioPlayer } from './src/components/HiddenDemoAudioPlayer';
 import { palette } from './src/theme';
 
 function App() {
@@ -20,6 +21,7 @@ function App() {
       <SafeAreaProvider>
         <StatusBar barStyle="dark-content" backgroundColor={palette.surface[0]} />
         <CallBridgeMount />
+        <HiddenDemoAudioPlayer />
         <RootNavigator />
       </SafeAreaProvider>
     </GestureHandlerRootView>

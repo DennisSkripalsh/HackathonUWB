@@ -36,15 +36,26 @@ type Props = {
 export function PlaceCallSheet({ visible, onClose }: Props) {
   const handle = useSession(s => s.handle);
 
-  const defaultRemote =
-    handle === 'device-a'
-      ? 'device-b'
-      : handle === 'device-b'
-        ? 'device-a'
-        : 'device-b';
+  // The 4 hackathon teammate handles. Tapping a chip fills both the
+  // receiver peer id and a sensible display name. Excludes self.
+  const TEAMMATES: ReadonlyArray<{ handle: string; displayName: string }> = [
+    { handle: 'alef', displayName: 'Alef' },
+    { handle: 'dennis', displayName: 'Dennis' },
+    { handle: 'mason', displayName: 'Mason' },
+    { handle: 'kenji', displayName: 'Kenji' },
+  ];
+  const teammateOptions = TEAMMATES.filter(t => t.handle !== handle);
 
-  const [remotePeerId, setRemotePeerId] = useState(defaultRemote);
-  const [displayName, setDisplayName] = useState('Demo callee');
+  // Default to the first teammate that isn't self; fall back to device-b
+  // for backward compatibility with the original two-device demo flow.
+  const defaultTarget =
+    teammateOptions[0] ?? {
+      handle: handle === 'device-a' ? 'device-b' : 'device-a',
+      displayName: 'Demo callee',
+    };
+
+  const [remotePeerId, setRemotePeerId] = useState(defaultTarget.handle);
+  const [displayName, setDisplayName] = useState(defaultTarget.displayName);
   const [placing, setPlacing] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
 
@@ -132,11 +143,43 @@ export function PlaceCallSheet({ visible, onClose }: Props) {
               peer id.
             </Text>
 
-            <Text style={styles.fieldLabel}>Receiver peer id</Text>
+            <Text style={styles.fieldLabel}>Quick call</Text>
+            <View style={styles.chipRow}>
+              {teammateOptions.map(t => {
+                const selected = remotePeerId.trim() === t.handle;
+                return (
+                  <Pressable
+                    key={t.handle}
+                    onPress={() => {
+                      setRemotePeerId(t.handle);
+                      setDisplayName(t.displayName);
+                    }}
+                    disabled={placing}
+                    style={[
+                      styles.chip,
+                      selected && styles.chipSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipLabel,
+                        selected && styles.chipLabelSelected,
+                      ]}
+                    >
+                      @{t.handle}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.fieldLabel, { marginTop: spacing.lg }]}>
+              Receiver @handle
+            </Text>
             <TextInput
               value={remotePeerId}
               onChangeText={setRemotePeerId}
-              placeholder="device-b"
+              placeholder="alef"
               placeholderTextColor={palette.text[3]}
               style={styles.input}
               autoCapitalize="none"
@@ -232,6 +275,32 @@ const styles = StyleSheet.create({
     color: palette.text[2],
     textTransform: 'uppercase',
     marginBottom: spacing.sm,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  chip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    borderColor: palette.hairline,
+    backgroundColor: palette.surface[2],
+  },
+  chipSelected: {
+    backgroundColor: palette.accent[50],
+    borderColor: palette.accent[500],
+  },
+  chipLabel: {
+    ...typography.caption,
+    color: palette.text[1],
+    fontWeight: '600',
+  },
+  chipLabelSelected: {
+    color: palette.accent[500],
   },
   input: {
     ...typography.body,
