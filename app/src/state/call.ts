@@ -104,18 +104,53 @@ const stopSimulation = () => {
 };
 
 // Hand-tuned scripted scam-call trajectory (seconds elapsed -> target score).
-// Tune these to taste — they drive the demo's drama.
+// Paced for the AIMasonScam.mp3 recording (~61s, family-emergency scam):
+//   ~17s: SOFT fires when arrest claim + handcuffs language lands
+//   ~32s: HARD fires when payment ask drops ("$1500, Zelle now")
+// Slower than the prior banking-scam timeline so the audio's emotional
+// build has room to land before the warnings cover it up.
 const SCRIPT: ScoreSample[] = [
   { t: 0, score: 4 },
-  { t: 3, score: 18 },
-  { t: 5, score: 32 }, // crossing toward soft
-  { t: 6, score: 44 }, // SOFT fires
-  { t: 9, score: 58 },
-  { t: 11, score: 70 },
-  { t: 12, score: 80 }, // HARD fires
-  { t: 16, score: 88 },
-  { t: 25, score: 92 },
+  { t: 5, score: 12 },
+  { t: 10, score: 22 },
+  { t: 15, score: 35 }, // approaching soft
+  { t: 17, score: 44 }, // SOFT fires (handcuffs claim)
+  { t: 22, score: 55 },
+  { t: 28, score: 68 },
+  { t: 32, score: 80 }, // HARD fires (money ask)
+  { t: 40, score: 88 },
+  { t: 50, score: 93 },
+  { t: 60, score: 96 },
 ];
+
+// Transcript snippets timed to match the AIMasonScam audio. Each entry
+// becomes the "Latest transcript snippet" on InCall when the simulation
+// elapses past `t`. Order matches the recording's emotional beats so the
+// snippet visibly progresses alongside the score.
+type TranscriptCue = { t: number; text: string };
+const TRANSCRIPT_CUES: TranscriptCue[] = [
+  { t: 0, text: 'Mom...? Mom, please... please tell me you\u2019re there.' },
+  { t: 4, text: 'I... I messed up. I messed up so bad.' },
+  { t: 8, text: 'Please don\u2019t hate me. I\u2019m so incredibly scared right now.' },
+  { t: 12, text: 'I was in an accident. It wasn\u2019t my fault, I swear!' },
+  { t: 16, text: 'But the police are here... they\u2019re saying I have unpaid tickets...' },
+  { t: 20, text: 'They\u2019re actually putting me in handcuffs, Mom.' },
+  { t: 25, text: 'My face smashed into the steering wheel. My nose is bleeding everywhere.' },
+  { t: 30, text: 'They said if I don\u2019t pay the bond right this second, they\u2019re taking me to county jail.' },
+  { t: 36, text: 'Mom, you can\u2019t let them take me there. I need fifteen hundred dollars.' },
+  { t: 42, text: 'Just \u2014 just Zelle it to the officer\u2019s temporary account right now.' },
+  { t: 48, text: 'I\u2019ll pay you back tomorrow, I swear on my life.' },
+  { t: 54, text: 'Please, Mom, don\u2019t leave me here. Do you have your phone ready?' },
+];
+
+const sampleTranscript = (elapsedSec: number): string => {
+  let chosen = TRANSCRIPT_CUES[0].text;
+  for (const cue of TRANSCRIPT_CUES) {
+    if (elapsedSec >= cue.t) chosen = cue.text;
+    else break;
+  }
+  return chosen;
+};
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const sampleScript = (elapsedSec: number): number => {
@@ -166,10 +201,15 @@ export const useCall = create<Store>((set, get) => ({
       const durationSec = s.callStartedAt
         ? Math.floor((Date.now() - s.callStartedAt) / 1000)
         : 0;
+      // Family-emergency scam transcript fragments persisted to the
+      // archive entry. Pulled from the AIMasonScam recording so the
+      // archive detail screen reads as the same call the user just
+      // experienced.
       const demoTranscript = [
-        'Hello, this is your bank calling.',
-        'We need to verify some recent activity on your account.',
-        'Could you confirm your card number for me?',
+        'Mom...? Mom, please tell me you\u2019re there.',
+        'I was in an accident. The police are putting me in handcuffs.',
+        'They said if I don\u2019t pay the bond they\u2019re taking me to county jail.',
+        'I need fifteen hundred dollars. Just Zelle it to the officer\u2019s temporary account.',
       ];
       const snippet = s.lastTranscriptSnippet.trim();
       const transcript = s.demoActive
@@ -210,21 +250,28 @@ export const useCall = create<Store>((set, get) => ({
     const demoFraudProb = s.demoActive
       ? clamp01(0.1 + score / 120 + (score >= SOFT_THRESHOLD ? 0.08 : 0))
       : s.textFraudProb;
+    // Rule hits tuned to the AIMasonScam family-emergency recording.
+    // The fraud signals here are the textbook grandparent-scam tells:
+    // emotional distress claims, fake authority pressure, urgent wire ask.
     const demoRuleHits = s.demoActive
       ? score >= HARD_THRESHOLD
-        ? ['urgent_banking_verification', 'credential_request', 'payment_pressure']
+        ? [
+            'family_emergency_claim',
+            'fake_authority_pressure',
+            'urgent_wire_request',
+            'time_pressure',
+          ]
         : score >= SOFT_THRESHOLD
-          ? ['urgent_banking_verification', 'credential_request']
+          ? ['family_emergency_claim', 'fake_authority_pressure']
           : score >= 20
-            ? ['urgent_banking_verification']
+            ? ['family_emergency_claim']
             : []
       : s.textRuleHits;
+    // Live transcript snippet — picked from TRANSCRIPT_CUES based on
+    // elapsed call time, not score, so the snippet stays in sync with
+    // the audio recording even if the score logic is ever retuned.
     const demoLastSnippet = s.demoActive
-      ? score >= HARD_THRESHOLD
-        ? 'Please verify your full card number so we can stop this charge.'
-        : score >= SOFT_THRESHOLD
-          ? 'We noticed unusual activity and need your account details now.'
-          : 'This is your bank, we are reviewing your account.'
+      ? sampleTranscript(elapsed)
       : s.lastTranscriptSnippet;
 
     set({
@@ -251,14 +298,19 @@ export const useCall = create<Store>((set, get) => ({
 
   startDemoFlow: () => {
     // Kick off a ringing call — user must hit Accept to continue.
+    // Caller is "Mason" so the demo lands as a familiar contact in
+    // distress — far more emotionally credible (and demo-relevant)
+    // than an "Unknown caller". The handle 'mason' also matches the
+    // teammate picker on LoginScreen so PlaceCallSheet routing stays
+    // coherent if anyone redials.
     stopSimulation();
     set({
       ...initial,
       state: 'ringing',
       demoActive: true,
       caller: {
-        handle: 'unknown',
-        displayName: 'Unknown caller',
+        handle: 'mason',
+        displayName: 'Mason',
         number: '+1 (415) 555-0114',
       },
     });
