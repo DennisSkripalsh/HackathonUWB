@@ -675,12 +675,21 @@ public final class TextRiskClassifier {
     }
 
     private static func loadFirstAvailableModel(named candidates: [String], bundle: Bundle) -> (model: MLModel?, name: String?) {
+        // Try `Models/` folder reference first (matches the WhisperTranscriber
+        // bundling convention), then bundle root (legacy / Xcode auto-compiled
+        // mlmodel-as-source). Compiled `.mlmodelc` is preferred; uncompiled
+        // `.mlmodel` falls back, in case Xcode hasn't compiled in this build.
+        let extensions = ["mlmodelc", "mlmodel"]
         for candidate in candidates {
-            guard let url = bundle.url(forResource: candidate, withExtension: "mlmodelc") else {
-                continue
-            }
-            if let model = try? MLModel(contentsOf: url) {
-                return (model, candidate)
+            for ext in extensions {
+                if let url = bundle.url(forResource: candidate, withExtension: ext, subdirectory: "Models"),
+                   let model = try? MLModel(contentsOf: url) {
+                    return (model, candidate)
+                }
+                if let url = bundle.url(forResource: candidate, withExtension: ext),
+                   let model = try? MLModel(contentsOf: url) {
+                    return (model, candidate)
+                }
             }
         }
         return (nil, nil)
