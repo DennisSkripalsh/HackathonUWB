@@ -351,10 +351,28 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         isAudioSessionActive = true
 
         // Configure category/mode WITHOUT touching activation — CallKit
-        // already activated the session before calling us. Manual setActive
-        // here fights CallKit's ownership and was producing audio routing
-        // failures.
+        // already activated the session before calling us.
         configureRTCAudioSessionCategoryOnly()
+
+        // === DIAGNOSTIC PASS #1: state at moment CallKit hands us session ===
+        NSLog("[CallManager][AudioDiag] didActivate ENTER — session.sampleRate=%.0f preferredSampleRate=%.0f ioBufferDuration=%.4f outputs=[%@] preferredSpeakerOn=%@",
+              audioSession.sampleRate,
+              audioSession.preferredSampleRate,
+              audioSession.ioBufferDuration,
+              audioSession.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","),
+              preferredSpeakerOn ? "true" : "false")
+
+        // For a hackathon demo, ALWAYS default to loudspeaker — phones sit
+        // on tables, people listen from across the room. The "default" of
+        // routing to the receiver/earpiece (overrideOutputAudioPort(.none)
+        // under .voiceChat) means audio plays into a 1cm hole at the top
+        // of the phone and is inaudible unless held to the ear.
+        preferredSpeakerOn = true
+
+        // Apply the route override BEFORE starting the ADM AudioUnit, so
+        // the AU initializes against the final route. Changing route
+        // after AU start can leave the AU bound to the old port.
+        applyPreferredOutputRouteIfPossible()
 
         #if canImport(WebRTC)
         // CRITICAL: forward the activated session to the WebRTC ADM so it
@@ -364,10 +382,25 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
         // no audio plays out the speaker even though PCM is decoded.
         let rtcSession = RTCAudioSession.sharedInstance()
         rtcSession.audioSessionDidActivate(audioSession)
+
+        // === DIAGNOSTIC PASS #2: confirm route was set BEFORE ADM start ===
+        NSLog("[CallManager][AudioDiag] post-route + post-didActivate — RTCAudioSession.isActive=%@ outputs=[%@]",
+              rtcSession.isActive ? "true" : "false",
+              audioSession.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))
         #endif
 
+        // Now start the ADM audio unit. With useManualAudio=true, this is
+        // what actually flips the AU into the running state.
         WebRTCManager.shared.setAudioEnabled(true)
-        applyPreferredOutputRouteIfPossible()
+
+        #if canImport(WebRTC)
+        // === DIAGNOSTIC PASS #3: confirm AU started cleanly ===
+        NSLog("[CallManager][AudioDiag] post-setAudioEnabled — RTCAudioSession.isAudioEnabled=%@ system.outputVolume=%.2f isOtherAudioPlaying=%@",
+              rtcSession.isAudioEnabled ? "true" : "false",
+              audioSession.outputVolume,
+              audioSession.isOtherAudioPlaying ? "true" : "false")
+        #endif
+
         syncSpeakerStateFromAudioRoute()
         logRouteDebug("didActivate applied", reason: nil)
         activateMediaShellFromCallKitIfReady()
