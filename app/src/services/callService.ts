@@ -39,6 +39,8 @@ import {
   publishSignaling,
 } from './signalingService';
 import { getSupabaseUserMessage } from './supabaseClient';
+import { evaluateBlock } from './blocklistService';
+import { recordInviteAndCheckRateLimit } from './inviteRateLimiter';
 
 let canonicalSession: CallSessionSnapshot = createIdleCallSessionSnapshot();
 const subscribers = new Set<(session: CallSessionSnapshot) => void>();
@@ -259,6 +261,35 @@ async function handleInboundInviteAsync(invite: CallInvitePayload): Promise<void
     console.log('[callService] inbox invite skipped: different active call');
     return;
   }
+  // Layer 0.5 — per-peer rate limiter (in-memory, fast). Silently rejects
+  // predictive-dialer-style retries before we even hit Supabase.
+  const rateDecision = recordInviteAndCheckRateLimit(invite.callerId);
+  if (rateDecision.kind === 'rate_limited') {
+    console.log(
+      '[Layer0.5] rate-limited inbox invite from',
+      invite.callerId,
+      `(${rateDecision.recentCount} invites in last ${rateDecision.windowMs}ms)`,
+    );
+    return;
+  }
+  // Layer 0 — peer-id blocklist (Supabase). Personal block OR community
+  // threshold both result in silent rejection: don't ring CallKit, don't
+  // join the call room, don't emit a `call.reject` (so the caller can't
+  // distinguish "blocked" from "unreachable"). Fail-open on lookup errors.
+  const blockDecision = await evaluateBlock(localPeerId, invite.callerId);
+  if (blockDecision.kind !== 'allow') {
+    const why =
+      blockDecision.kind === 'personal'
+        ? 'personal block'
+        : `community block (${blockDecision.reportCount} reports)`;
+    console.log(
+      '[Layer0] silently rejecting inbox invite from',
+      invite.callerId,
+      `[${why}] callId:`,
+      invite.callId,
+    );
+    return;
+  }
   try {
     setActiveCall(invite.callId);
     // Only join if not already joined by the push handler
@@ -310,6 +341,46 @@ async function handleInboundInviteFromPushAsync(
   }
   if (activeCallId != null && activeCallId.toLowerCase() !== invite.callId.toLowerCase()) {
     console.log('[callService] push invite ignored: different active call');
+    return;
+  }
+  // Layer 0.5 — rate limit also on push path (CallKit will already be on
+  // screen due to PushKit policy; we tear it down via nativeEndCall).
+  const pushRateDecision = recordInviteAndCheckRateLimit(invite.callerId);
+  if (pushRateDecision.kind === 'rate_limited') {
+    console.log(
+      '[Layer0.5] rate-limited push invite from',
+      invite.callerId,
+      `(${pushRateDecision.recentCount} invites in last ${pushRateDecision.windowMs}ms)`,
+    );
+    try {
+      await nativeEndCall();
+    } catch (e) {
+      console.warn('[Layer0.5] nativeEndCall after rate limit failed', e);
+    }
+    return;
+  }
+  // Layer 0 — peer-id blocklist on the push wakeup path. CallKit may already
+  // be visible (PushKit policy requires reportIncomingCall before the push
+  // handler returns), so we tear it down with nativeEndCall instead of just
+  // bailing out from JS.
+  const pushBlockerId = localPeerId ?? invite.receiverId;
+  const pushBlockDecision = await evaluateBlock(pushBlockerId, invite.callerId);
+  if (pushBlockDecision.kind !== 'allow') {
+    const why =
+      pushBlockDecision.kind === 'personal'
+        ? 'personal block'
+        : `community block (${pushBlockDecision.reportCount} reports)`;
+    console.log(
+      '[Layer0] silently rejecting push invite from',
+      invite.callerId,
+      `[${why}] callId:`,
+      invite.callId,
+    );
+    try {
+      await nativeEndCall();
+    } catch (e) {
+      console.warn('[Layer0] nativeEndCall after block failed', e);
+    }
     return;
   }
   try {
