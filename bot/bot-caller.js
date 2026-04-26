@@ -52,13 +52,19 @@ const VOIP_DEVICE_TOKEN = process.argv[4] || process.env.VOIP_DEVICE_TOKEN || "3
 // Audio file to stream (pass as CLI arg or default)
 const audioFile = process.argv[2] || path.join(__dirname, "audio", "ai-voice-sample.wav");
 
-// Opus codec settings
+// Opus codec settings.
+// IMPORTANT: input WAV file MUST be 48kHz mono Int16 PCM. Opus only
+// supports 8/12/16/24/48 kHz — 44.1k will produce silence on the
+// receiver. Convert with:
+//   ffmpeg -i your.wav -ar 48000 -ac 1 -c:a pcm_s16le your_48k_mono.wav
+// CHANNELS must match WebRTC's default Opus negotiation, which is mono.
+// Sending stereo when the receiver expects mono = decoder silence.
 const OPUS_PAYLOAD_TYPE = 111;
 const OPUS_SSRC = 42;
 const SAMPLE_RATE = 48000;
-const CHANNELS = 2;
+const CHANNELS = 1; // MONO — matches WebRTC default Opus negotiation
 const FRAME_DURATION_MS = 20;
-const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000;
+const SAMPLES_PER_FRAME = (SAMPLE_RATE * FRAME_DURATION_MS) / 1000; // 960
 
 // --- Load audio file and convert to 48kHz stereo s16le PCM via ffmpeg ---
 function loadAndResampleAudio(filePath) {
