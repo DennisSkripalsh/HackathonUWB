@@ -1,0 +1,25 @@
+{
+  "name": "hackathonuwb",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DennisSkripalsh/HackathonUWB.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/DennisSkripalsh/HackathonUWB/issues"
+  },
+  "homepage": "https://github.com/DennisSkripalsh/HackathonUWB#readme",
+  "devDependencies": {
+    "metro": "^0.84.3",
+    "metro-core": "^0.84.3"
+  }
+}

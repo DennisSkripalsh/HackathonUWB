@@ -30,15 +30,19 @@ function loadEnvLocal() {
 
 loadEnvLocal();
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
+// Same fallback pattern as bot-caller.js — hardcoded values match the
+// app's supabaseClient.ts so you can run this diagnostic without
+// setting up .env.local first. Override via env if you have a
+// different project.
+const SUPABASE_URL =
+  process.env.SUPABASE_URL || "https://pummgziabdgoxyhjiybg.supabase.co";
+const SUPABASE_ANON_KEY =
+  process.env.SUPABASE_ANON_KEY ||
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1bW1nemlhYmRnb3h5aGppeWJnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcwNTc5ODYsImV4cCI6MjA5MjYzMzk4Nn0.mlpZ2ezSgkO-5_R67f_MCdaLeYlhMkLeebCStOYpPmU";
 const CHANNEL = process.env.SUPABASE_SIGNALING_CHANNEL || "call:demo";
 
-if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.error("Missing SUPABASE_URL and/or SUPABASE_ANON_KEY.");
-  console.error("Set them in .env.local at repo root or export them in your shell.");
-  process.exit(1);
-}
+console.log(`Using project: ${SUPABASE_URL}`);
+console.log(`Channel: ${CHANNEL}`);
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 

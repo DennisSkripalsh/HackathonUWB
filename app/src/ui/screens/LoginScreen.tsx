@@ -1,7 +1,9 @@
 /**
  * LoginScreen — light theme with entrance animation.
- * Hero scales+fades in on mount. Captures a handle that doubles as the
- * caller/callee ID for Supabase signaling later.
+ * Hero scales+fades in on mount. Lets the user pick which of the 4
+ * teammate handles they are (alef / dennis / mason / kenji). The picked
+ * handle becomes the localPeerId used by Supabase signaling so calls
+ * route deterministically — no more typos sneaking in as "@1".
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -29,9 +31,18 @@ import {
   typography,
 } from '../../theme';
 
+type Teammate = { handle: string; displayName: string };
+
+const TEAMMATES: ReadonlyArray<Teammate> = [
+  { handle: 'alef', displayName: 'Alef' },
+  { handle: 'dennis', displayName: 'Dennis' },
+  { handle: 'mason', displayName: 'Mason' },
+  { handle: 'kenji', displayName: 'Kenji' },
+];
+
 export function LoginScreen() {
   const signIn = useSession(s => s.signIn);
-  const [handle, setHandle] = useState('');
+  const [selectedHandle, setSelectedHandle] = useState<string | null>(null);
   const [password, setPassword] = useState('');
 
   const heroOpacity = useRef(new Animated.Value(0)).current;
@@ -72,10 +83,10 @@ export function LoginScreen() {
     ]).start();
   }, [heroOpacity, heroLift, formOpacity, formLift]);
 
-  const canSubmit = handle.trim().length > 0;
+  const canSubmit = selectedHandle != null;
   const submit = () => {
-    if (!canSubmit) return;
-    signIn(handle.trim());
+    if (!canSubmit || selectedHandle == null) return;
+    signIn(selectedHandle);
   };
 
   return (
@@ -113,18 +124,44 @@ export function LoginScreen() {
               }}
             >
               <GlassCard intensity="medium" padding="xl" radius="lg">
-                <Text style={styles.label}>Handle</Text>
-                <TextInput
-                  value={handle}
-                  onChangeText={setHandle}
-                  placeholder="your handle"
-                  placeholderTextColor={palette.text[3]}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  style={styles.input}
-                  returnKeyType="next"
-                />
+                <Text style={styles.label}>Who are you?</Text>
+                <Text style={styles.helper}>
+                  Pick your handle. It's your @-name for incoming and
+                  outgoing calls between teammates.
+                </Text>
+
+                <View style={styles.pickerGrid}>
+                  {TEAMMATES.map(t => {
+                    const selected = selectedHandle === t.handle;
+                    return (
+                      <Pressable
+                        key={t.handle}
+                        onPress={() => setSelectedHandle(t.handle)}
+                        style={[
+                          styles.pickerTile,
+                          selected && styles.pickerTileSelected,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.pickerName,
+                            selected && styles.pickerNameSelected,
+                          ]}
+                        >
+                          {t.displayName}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.pickerHandle,
+                            selected && styles.pickerHandleSelected,
+                          ]}
+                        >
+                          @{t.handle}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
 
                 <Text style={[styles.label, styles.labelSpaced]}>Password</Text>
                 <TextInput
@@ -217,6 +254,46 @@ const styles = StyleSheet.create({
   },
   labelSpaced: {
     marginTop: spacing.lg,
+  },
+  helper: {
+    ...typography.caption,
+    color: palette.text[2],
+    marginBottom: spacing.md,
+  },
+  pickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  pickerTile: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    borderWidth: 1.5,
+    borderColor: palette.hairline,
+    backgroundColor: palette.surface[2],
+    alignItems: 'flex-start',
+  },
+  pickerTileSelected: {
+    borderColor: palette.accent[500],
+    backgroundColor: palette.accent[50],
+  },
+  pickerName: {
+    ...typography.bodyStrong,
+    color: palette.text[0],
+  },
+  pickerNameSelected: {
+    color: palette.accent[500],
+  },
+  pickerHandle: {
+    ...typography.micro,
+    color: palette.text[2],
+    marginTop: 2,
+  },
+  pickerHandleSelected: {
+    color: palette.accent[500],
   },
   input: {
     ...typography.body,

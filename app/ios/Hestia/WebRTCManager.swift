@@ -40,6 +40,20 @@ public enum WebRTCPipelineState: String, Sendable {
     case failed
 }
 
+/// Full ICE server config including optional TURN credentials.
+/// STUN servers omit username/credential; TURN servers require both.
+public struct IceServerConfig: Sendable {
+    public let urls: [String]
+    public let username: String?
+    public let credential: String?
+
+    public init(urls: [String], username: String? = nil, credential: String? = nil) {
+        self.urls = urls
+        self.username = username
+        self.credential = credential
+    }
+}
+
 // MARK: - Delegate (app / NativeBridge wires signaling publication here)
 
 public protocol WebRTCManagerDelegate: AnyObject {
@@ -81,6 +95,11 @@ public final class WebRTCManager: NSObject {
 
     /// STUN/TURN URLs (e.g. `stun:stun.l.google.com:19302`). Populated by `configure(iceServerUrls:)`.
     public private(set) var configuredIceServerUrls: [String] = []
+
+    /// Richer ICE config including TURN credentials. Populated by `configure(iceServers:)`.
+    /// When non-empty, this REPLACES `configuredIceServerUrls` for peer-connection setup.
+    public private(set) var configuredIceServers: [IceServerConfig] = []
+
     private var localMicrophoneMuted = false
 
 #if canImport(WebRTC)
@@ -116,6 +135,12 @@ public final class WebRTCManager: NSObject {
     /// Store ICE servers for the next peer connection. Does not start networking until `bootstrapPeerFactoryIfNeeded`.
     public func configure(iceServerUrls: [String]) {
         configuredIceServerUrls = iceServerUrls
+    }
+
+    /// Store full ICE server configs (including TURN username/credential).
+    /// Use this for cross-network calls — STUN alone fails behind symmetric NAT.
+    public func configure(iceServers: [IceServerConfig]) {
+        configuredIceServers = iceServers
     }
 
     /// Creates encoder/decoder factories and `RTCPeerConnectionFactory` when WebRTC is linked.
@@ -281,8 +306,24 @@ extension WebRTCManager: RTCPeerConnectionDelegate {
         closePeerConnectionAndTracks()
 
         let config = RTCConfiguration()
-        config.iceServers = configuredIceServerUrls.map {
-            RTCIceServer(urlStrings: [$0])
+
+        // Prefer the richer credentialed config when set (covers TURN); fall
+        // back to plain URL list (covers STUN-only legacy callers).
+        if !configuredIceServers.isEmpty {
+            config.iceServers = configuredIceServers.map { server in
+                if let user = server.username, let cred = server.credential {
+                    return RTCIceServer(
+                        urlStrings: server.urls,
+                        username: user,
+                        credential: cred
+                    )
+                }
+                return RTCIceServer(urlStrings: server.urls)
+            }
+        } else {
+            config.iceServers = configuredIceServerUrls.map {
+                RTCIceServer(urlStrings: [$0])
+            }
         }
         if config.iceServers.isEmpty {
             config.iceServers = [RTCIceServer(urlStrings: ["stun:stun.l.google.com:19302"])]

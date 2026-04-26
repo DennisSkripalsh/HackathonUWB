@@ -454,6 +454,25 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
     // MARK: - Internals
 
     private static let defaultIceServerUrls: [String] = ["stun:stun.l.google.com:19302"]
+
+    /// Full ICE config with TURN credentials. Preferred over defaultIceServerUrls
+    /// when non-empty. Edit this to add your Metered.ca / Twilio / Open Relay
+    /// credentials so cross-network calls work behind symmetric NAT.
+    ///
+    /// To enable Metered.ca free tier:
+    ///   1. Sign up at https://www.metered.ca/tools/openrelay/
+    ///   2. Copy your TURN credentials from the dashboard
+    ///   3. Replace the empty array below with entries like:
+    ///        IceServerConfig(
+    ///            urls: ["turn:openrelay.metered.ca:80"],
+    ///            username: "YOUR_USERNAME",
+    ///            credential: "YOUR_PASSWORD"
+    ///        )
+    private static let defaultIceServers: [IceServerConfig] = [
+        IceServerConfig(urls: ["stun:stun.l.google.com:19302"]),
+        // TURN servers go here — see comment above. Empty until credentials
+        // are added; STUN-only fallback works on same-network calls.
+    ]
     private static let routeLogsEnabled: Bool = {
         #if DEBUG
         ProcessInfo.processInfo.environment["CALL_ROUTE_DEBUG"] != "0"
@@ -471,7 +490,13 @@ public final class CallManager: NSObject, CXProviderDelegate, WebRTCManagerDeleg
             return
         }
 
-        WebRTCManager.shared.configure(iceServerUrls: Self.defaultIceServerUrls)
+        // Use the credentialed config (TURN-capable) when populated; otherwise
+        // fall back to the legacy STUN-only URL list for backward compat.
+        if !Self.defaultIceServers.isEmpty {
+            WebRTCManager.shared.configure(iceServers: Self.defaultIceServers)
+        } else {
+            WebRTCManager.shared.configure(iceServerUrls: Self.defaultIceServerUrls)
+        }
         WebRTCManager.shared.bootstrapPeerFactoryIfNeeded()
         WebRTCManager.shared.setLocalMicrophoneMuted(session.isMuted)
         WebRTCManager.shared.prepareSignalingSide(isOfferer: session.direction == .outgoing)

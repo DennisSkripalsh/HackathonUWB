@@ -36,13 +36,16 @@ type Props = {
 export function PlaceCallSheet({ visible, onClose }: Props) {
   const handle = useSession(s => s.handle);
 
-  // The 4 hackathon teammate handles. Tapping a chip fills both the
-  // receiver peer id and a sensible display name. Excludes self.
+  // The 4 hackathon teammate handles + the bot fallback. Tapping a chip
+  // fills both the receiver peer id and a sensible display name.
+  // Excludes self. @bot is always available — run bot-listener.js on a
+  // laptop to make it pick up.
   const TEAMMATES: ReadonlyArray<{ handle: string; displayName: string }> = [
     { handle: 'alef', displayName: 'Alef' },
     { handle: 'dennis', displayName: 'Dennis' },
     { handle: 'mason', displayName: 'Mason' },
     { handle: 'kenji', displayName: 'Kenji' },
+    { handle: 'bot', displayName: 'Bot (scam demo)' },
   ];
   const teammateOptions = TEAMMATES.filter(t => t.handle !== handle);
 

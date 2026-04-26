@@ -103,11 +103,15 @@ export function useCallBridge(): {
   useEffect(() => {
     if (handle == null) return;
 
-    // For a hackathon two-device demo we hardcode a sibling peer id;
-    // any real product flow would replace this with a contact picker.
+    // localPeerId = my @handle (used for inbox:{me} subscription so I can
+    // be called by name). remotePeerId is the *default* receiver if the
+    // call surface ever needs one without an explicit pick — in practice
+    // every outgoing call goes through PlaceCallSheet which passes the
+    // receiver explicitly, so this default is rarely hit. We point it at
+    // @bot since bot is always reachable as a fallback.
     configureCallSignaling({
       localPeerId: handle,
-      remotePeerId: handle === 'device-a' ? 'device-b' : 'device-a',
+      remotePeerId: 'bot',
     });
     startCallService();
 
@@ -254,11 +258,23 @@ export function useCallBridge(): {
     // local zustand store so IncomingCallScreen can pop up regardless,
     // letting the receive UI be rehearsed end-to-end on Android dev.
     let inboxFallbackUnsub: (() => void) | null = null;
-    if (!isNativeCallBridgeAvailable()) {
+    const isNative = isNativeCallBridgeAvailable();
+    console.log(
+      `[callBridge] handle=${handle}, native bridge available=${isNative}, ` +
+        `Android receive fallback ${isNative ? 'SKIPPED' : 'WILL ATTACH'}`,
+    );
+    if (!isNative) {
       void joinInviteInbox(handle, invite => {
-        // Avoid double-firing if a real call session is already active.
         const cur = useCall.getState();
-        if (cur.state !== 'idle') return;
+        console.log(
+          `[callBridge] inbox invite received! callerId=${invite.callerId}, ` +
+            `receiverId=${invite.receiverId}, current call state=${cur.state}`,
+        );
+        // Avoid double-firing if a real call session is already active.
+        if (cur.state !== 'idle') {
+          console.log('[callBridge] ignoring invite — already in a call');
+          return;
+        }
         useCall.getState().ring({
           handle: invite.callerId,
           displayName: invite.callerId,
@@ -266,11 +282,16 @@ export function useCallBridge(): {
         });
       })
         .then(unsub => {
+          console.log(`[callBridge] inbox subscription attached for @${handle}`);
           inboxFallbackUnsub = unsub;
         })
         .catch(e => {
           // Surface as a signaling issue so the user can see why receive
           // isn't working in dev (e.g., bad Supabase env).
+          console.warn(
+            `[callBridge] inbox subscribe FAILED for @${handle}:`,
+            e?.message ?? e,
+          );
           issueRef.current =
             e?.userMessage ?? e?.message ?? 'Inbox subscribe failed.';
           trigger();
