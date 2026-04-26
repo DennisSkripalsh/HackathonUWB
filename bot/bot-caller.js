@@ -121,6 +121,16 @@ async function main() {
     iceServers: ["stun:stun.l.google.com:19302"],
   });
 
+  // Diagnostic: dump every local SDP so we can verify Opus rtpmap /
+  // fmtp / SSRC are present. Without this, a missing rtpmap is invisible
+  // — iOS silently fills the jitter buffer with zeros and we get the
+  // "connected but silent" symptom.
+  peer.onLocalDescription((sdp, type) => {
+    console.log(`[bot][sdp] === LOCAL ${type.toUpperCase()} (len=${sdp.length}) ===`);
+    console.log(sdp);
+    console.log(`[bot][sdp] === END LOCAL ${type.toUpperCase()} ===`);
+  });
+
   const audio = new nodeDataChannel.Audio("audio", "SendOnly");
   audio.addOpusCodec(OPUS_PAYLOAD_TYPE);
   audio.addSSRC(OPUS_SSRC, "bot-audio");
@@ -274,6 +284,9 @@ async function main() {
 
       case "sdp.answer":
         console.log("Received SDP answer");
+        console.log(`[bot][sdp] === REMOTE ANSWER (len=${(msg.sdp || '').length}) ===`);
+        console.log(msg.sdp);
+        console.log(`[bot][sdp] === END REMOTE ANSWER ===`);
         peer.setRemoteDescription(msg.sdp, msg.type);
         break;
 

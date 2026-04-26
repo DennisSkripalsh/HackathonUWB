@@ -119,8 +119,27 @@ export function useCallBridge(): {
       const last = lastSnapshotRef.current;
       lastSnapshotRef.current = snap;
 
-      // Pause backend syncing while a scripted demo is driving local state.
-      if (useCall.getState().demoActive) return;
+      // A real (native CallKit / WebRTC) call has a non-empty callId and
+      // is in a non-idle state. When that arrives we always prefer it over
+      // any stale demo state — otherwise a left-over `demoActive=true`
+      // from a previous scripted run would silently drop every real
+      // inbound update and the InCallScreen never mounts (black screen).
+      const isRealCallActive =
+        !!snap.callId && snap.state !== TheirCallState.Idle;
+      const demoActive = useCall.getState().demoActive;
+      if (demoActive && !isRealCallActive) {
+        // Demo is driving and no real call is in flight — let the demo
+        // own the store.
+        return;
+      }
+      if (demoActive && isRealCallActive) {
+        console.log(
+          '[callBridge] real call detected while demoActive=true — clearing demo state',
+        );
+        // Stop the scripted demo immediately so it can't keep mutating
+        // the score / transcript while a real call is live.
+        useCall.getState().stopDemoFlow();
+      }
 
       // Detect end-of-call → log to archive if it was ever flagged.
       const wasActive =
