@@ -40,6 +40,7 @@
 		D0A1B2C3D4E5F60718293A4D /* GemmaPromptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */; };
 		D0A1B2C3D4E5F60718293A4F /* GemmaRiskParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */; };
 		D0A1B2C3D4E5F60718293A51 /* GemmaRiskEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */; };
+		E1A2B3C4D5E6F70819203A41 /* Layer2AudioAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -81,6 +82,7 @@
 		D0A1B2C3D4E5F60718293A4E /* GemmaPromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaPromptBuilder.swift; path = Hestia/GemmaPromptBuilder.swift; sourceTree = "<group>"; };
 		D0A1B2C3D4E5F60718293A50 /* GemmaRiskParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskParser.swift; path = Hestia/GemmaRiskParser.swift; sourceTree = "<group>"; };
 		D0A1B2C3D4E5F60718293A52 /* GemmaRiskEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GemmaRiskEngine.swift; path = Hestia/GemmaRiskEngine.swift; sourceTree = "<group>"; };
+		E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Layer2AudioAnalyzer.swift; path = Hestia/Layer2AudioAnalyzer.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -121,6 +123,7 @@
 				C3D4E5F6A7B8C9D0E1F20116 /* TextRiskClassifier.swift */,
 				C3D4E5F6A7B8C9D0E1F2011A /* TextRiskFusion.swift */,
 				C3D4E5F6A7B8C9D0E1F2011E /* TextPipelineRuntimeConfig.swift */,
+				E1A2B3C4D5E6F70819203A42 /* Layer2AudioAnalyzer.swift */,
 				C3D4E5F6A7B8C9D0E1F20112 /* TranscriptionBuffer.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F3 /* WebRTCAudioPaths.swift */,
 				A2B2C3D4E5F6A7B8C9D0E1F5 /* WebRTCManager.swift */,
@@ -359,6 +362,7 @@
 				C3D4E5F6A7B8C9D0E1F20117 /* TextRiskClassifier.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F2011B /* TextRiskFusion.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F2011F /* TextPipelineRuntimeConfig.swift in Sources */,
+				E1A2B3C4D5E6F70819203A41 /* Layer2AudioAnalyzer.swift in Sources */,
 				C3D4E5F6A7B8C9D0E1F20113 /* TranscriptionBuffer.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F2 /* WebRTCAudioPaths.swift in Sources */,
 				A2B2C3D4E5F6A7B8C9D0E1F4 /* WebRTCManager.swift in Sources */,
